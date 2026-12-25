@@ -5,7 +5,10 @@
  */
 
 use super::{CounterDelta, KeywordBits, SelectedMailbox, SessionData};
-use common::{MessageStoreCache, MessagesCache, NO_ID, network::SessionStream};
+use common::{
+    MessageStoreCache, MessagesCache, NO_ID, auth::message_within_history_window,
+    network::SessionStream,
+};
 
 pub use common::MailboxRow as Row;
 use imap_proto::protocol::{Sequence, expunge, select::Exists};
@@ -55,6 +58,8 @@ pub struct MailboxView {
     snapshot: Arc<MessagesCache>,
     sorted: bool,
     mask: Option<RoaringBitmap>,
+    cutoff: Option<u64>,
+    oldest_received_at: Option<u64>,
 }
 
 impl Resolved {
@@ -73,15 +78,22 @@ impl Resolved {
 }
 
 impl MailboxView {
-    pub fn build(cache: &MessageStoreCache, mailbox_id: u32) -> Self {
-        let rows = cache
-            .refresh
-            .mailbox_rows
-            .get_or_build(&cache.emails, mailbox_id, || {
-                let mut rows = Self::collect_rows(cache, mailbox_id);
-                rows.sort_unstable_by_key(|row| row.uid);
-                rows
-            });
+    pub fn build(cache: &MessageStoreCache, mailbox_id: u32, cutoff: Option<u64>) -> Self {
+        let (rows, oldest_received_at) = if cutoff.is_none() {
+            let rows = cache
+                .refresh
+                .mailbox_rows
+                .get_or_build(&cache.emails, mailbox_id, || {
+                    let (mut rows, _) = Self::collect_rows(cache, mailbox_id, None);
+                    rows.sort_unstable_by_key(|row| row.uid);
+                    rows
+                });
+            (rows, None)
+        } else {
+            let (mut rows, oldest) = Self::collect_rows(cache, mailbox_id, cutoff);
+            rows.sort_unstable_by_key(|row| row.uid);
+            (Arc::new(rows), oldest)
+        };
 
         MailboxView {
             mailbox_id,
@@ -94,20 +106,51 @@ impl MailboxView {
             snapshot: cache.emails.clone(),
             sorted: true,
             mask: None,
+            cutoff,
+            oldest_received_at,
         }
     }
 
-    fn collect_rows(cache: &MessageStoreCache, mailbox_id: u32) -> Vec<Row> {
-        cache
-            .emails
-            .iter()
-            .filter_map(|message| {
-                message.uid_in(mailbox_id).map(|uid| Row {
+    fn collect_rows(
+        cache: &MessageStoreCache,
+        mailbox_id: u32,
+        cutoff: Option<u64>,
+    ) -> (Vec<Row>, Option<u64>) {
+        let mut rows = Vec::new();
+        let mut oldest_received_at: Option<u64> = None;
+        for message in cache.emails.iter() {
+            if !message_within_history_window(message.received_at(), cutoff) {
+                continue;
+            }
+            if let Some(uid) = message.uid_in(mailbox_id) {
+                let received_at = message.received_at();
+                oldest_received_at =
+                    Some(oldest_received_at.map_or(received_at, |oldest| oldest.min(received_at)));
+                rows.push(Row {
                     uid,
                     id: message.document_id(),
-                })
-            })
-            .collect()
+                });
+            }
+        }
+        (rows, oldest_received_at)
+    }
+
+    /// Returns whether the history cutoff moved in a way that requires the
+    /// visible row set to be rebuilt.
+    fn cutoff_requires_rebuild(&self, cutoff: Option<u64>) -> bool {
+        if self.cutoff == cutoff {
+            return false;
+        }
+        match (self.cutoff, cutoff) {
+            (None, Some(_)) | (Some(_), None) => true,
+            (Some(old_cutoff), Some(new_cutoff)) => {
+                new_cutoff < old_cutoff
+                    || self
+                        .oldest_received_at
+                        .is_some_and(|oldest| new_cutoff > oldest)
+            }
+            (None, None) => false,
+        }
     }
 
     #[inline(always)]
@@ -678,22 +721,36 @@ impl MailboxView {
         changes: ItemChanges<'_>,
         mut changed: Option<&mut Vec<u32>>,
         mut deltas: Option<&mut Vec<CounterDelta>>,
+        cutoff: Option<u64>,
     ) -> SyncOutcome {
+        if self.cutoff_requires_rebuild(cutoff) {
+            self.rebuild(cache, cutoff);
+            self.snapshot = cache.emails.clone();
+            return SyncOutcome::Rebuilt;
+        }
+        if self.cutoff != cutoff {
+            self.cutoff = cutoff;
+        }
         if cache.emails.change_id <= self.snapshot.change_id {
             return SyncOutcome::Unchanged;
         }
 
         let outcome = match changes {
             ItemChanges::Rebuild => {
-                self.rebuild(cache);
+                self.rebuild(cache, cutoff);
                 SyncOutcome::Rebuilt
             }
             ItemChanges::Items(document_ids) => {
                 let bits = KeywordBits::new();
                 let mut withdrawn = Vec::new();
+                let cutoff = self.cutoff;
                 for &document_id in document_ids {
-                    let before_message = self.snapshot.by_id(document_id);
-                    let after_message = cache.emails.by_id(document_id);
+                    let before_message = self.snapshot.by_id(document_id).filter(|message| {
+                        message_within_history_window(message.received_at(), cutoff)
+                    });
+                    let after_message = cache.emails.by_id(document_id).filter(|message| {
+                        message_within_history_window(message.received_at(), cutoff)
+                    });
                     if let Some(deltas) = deltas.as_deref_mut() {
                         if let Some(message) = before_message {
                             CounterDelta::push_for(message, bits, false, deltas);
@@ -716,6 +773,13 @@ impl MailboxView {
                     }
                     if let Some(uid) = after {
                         if after != before {
+                            if let Some(message) = after_message {
+                                let received_at = message.received_at();
+                                self.oldest_received_at = Some(
+                                    self.oldest_received_at
+                                        .map_or(received_at, |oldest| oldest.min(received_at)),
+                                );
+                            }
                             self.pending.push(Row {
                                 uid,
                                 id: document_id,
@@ -738,9 +802,11 @@ impl MailboxView {
         outcome
     }
 
-    fn rebuild(&mut self, cache: &MessageStoreCache) {
-        let mut fresh = Self::collect_rows(cache, self.mailbox_id);
+    fn rebuild(&mut self, cache: &MessageStoreCache, cutoff: Option<u64>) {
+        let (mut fresh, oldest_received_at) = Self::collect_rows(cache, self.mailbox_id, cutoff);
         fresh.sort_unstable_by_key(|row| row.uid);
+        self.cutoff = cutoff;
+        self.oldest_received_at = oldest_received_at;
 
         let (removed, added) = if self.sorted {
             Self::diff_sorted(&self.rows, 0..self.rows.len(), &fresh)
@@ -884,7 +950,8 @@ impl<T: SessionStream> SessionData<T> {
         changed: Option<&mut Vec<u32>>,
     ) -> trc::Result<u64> {
         let since = mailbox.change_id();
-        if cache.emails.change_id <= since {
+        let cutoff = self.access_token.message_history_cutoff();
+        if cache.emails.change_id <= since && !mailbox.view.lock().cutoff_requires_rebuild(cutoff) {
             return Ok(since);
         }
 
@@ -929,6 +996,7 @@ impl<T: SessionStream> SessionData<T> {
                 changes,
                 changed,
                 track_counters.then_some(&mut deltas),
+                cutoff,
             );
             (outcome, view.change_id())
         };
@@ -967,6 +1035,89 @@ impl<T: SessionStream> SessionData<T> {
         let change_id = self.sync_view(mailbox, cache, None).await?;
         self.flush_view(mailbox, use_vanished).await?;
         Ok(change_id)
+    }
+}
+
+#[cfg(test)]
+mod full_history_tests {
+    use super::*;
+    use common::{
+        MailboxesCache, MessageCache, MessageStoreCache, MessageUid, MessageUpdateLock,
+        MessagesCache, RefreshState, Verification,
+    };
+    use store::write::now;
+    use tinyvec::TinyVec;
+
+    fn message(document_id: u32, received_at: u64, uid: u32) -> MessageCache {
+        let mut mailboxes: TinyVec<[MessageUid; 2]> = TinyVec::new();
+        mailboxes.push(MessageUid { mailbox_id: 1, uid });
+        MessageCache::new(document_id, mailboxes, 0, 1, 1, 100, received_at, 0)
+    }
+
+    fn cache_with(messages: Vec<MessageCache>) -> MessageStoreCache {
+        MessageStoreCache {
+            emails: Arc::new(MessagesCache::new(1, messages, Vec::new())),
+            mailboxes: Arc::new(MailboxesCache {
+                change_id: 0,
+                index: Default::default(),
+                items: Box::new([]),
+                size: 0,
+            }),
+            update_lock: Arc::new(MessageUpdateLock::default()),
+            refresh: Arc::new(RefreshState::default()),
+            last_change_id: 1,
+            size: 0,
+            verification: Verification::default(),
+        }
+    }
+
+    #[test]
+    fn mailbox_view_hides_messages_before_cutoff() {
+        let now = now();
+        let window = common::auth::FULL_HISTORY_WINDOW_SECS;
+        let cutoff = now - window;
+        let cache = cache_with(vec![
+            message(1, now - window - 86_400, 1),
+            message(2, cutoff, 2),
+            message(3, now - 86_400, 3),
+        ]);
+        let mut view = MailboxView::build(&cache, 1, Some(cutoff));
+
+        assert_eq!(view.len(), 2);
+        assert!(view.resolve_uid(1).is_none());
+        assert_eq!(view.resolve_uid(2).map(|r| r.id), Some(2));
+        assert_eq!(view.resolve_uid(3).map(|r| r.id), Some(3));
+        let ids = view.document_ids();
+        assert!(!ids.contains(1));
+        assert!(ids.contains(2));
+        assert!(ids.contains(3));
+
+        // A cutoff advancing past the oldest visible message rebuilds the view.
+        assert!(view.cutoff_requires_rebuild(Some(cutoff + 3600)));
+        let outcome = view.sync(
+            &cache,
+            ItemChanges::Items(&[]),
+            None,
+            None,
+            Some(cutoff + 3600),
+        );
+        assert_eq!(outcome, SyncOutcome::Rebuilt);
+        let mut buf = Vec::new();
+        view.flush(false, &mut buf);
+        assert_eq!(view.len(), 1);
+        assert!(view.resolve_uid(2).is_none());
+        assert_eq!(view.resolve_uid(3).map(|r| r.id), Some(3));
+        assert!(!view.cutoff_requires_rebuild(Some(cutoff + 3601 + 1)));
+    }
+
+    #[test]
+    fn mailbox_view_without_permission_keeps_full_history() {
+        let now = now();
+        let cache = cache_with(vec![message(1, 1_000_000, 1), message(2, now - 86_400, 2)]);
+        let view = MailboxView::build(&cache, 1, None);
+        assert_eq!(view.len(), 2);
+        assert!(view.resolve_uid(1).is_some());
+        assert!(view.resolve_uid(2).is_some());
     }
 }
 

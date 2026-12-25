@@ -283,7 +283,11 @@ impl MailboxSet for Server {
                 }
             }
         }
-        let counters = cache.mailbox_counters(counter_ids, count_threads);
+        let counters = cache.mailbox_counters_filtered(
+            counter_ids,
+            count_threads,
+            access_token.message_history_cutoff(),
+        );
         let mut ctx = SetContext {
             account_id,
             is_shared: access_token.is_shared(account_id),

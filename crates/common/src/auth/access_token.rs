@@ -46,6 +46,17 @@ use types::{acl::Acl, collection::Collection, type_state::DataType};
 use utils::map::bitmap::{Bitmap, BitmapItem};
 use xxhash_rust::xxh3;
 
+/// Length of the default history window (one year, 365 days) for accounts
+/// without the `retrieveFullHistory` permission.
+pub const FULL_HISTORY_WINDOW_SECS: u64 = 365 * 24 * 60 * 60;
+
+/// Checks whether a message received at `received_at` (UTC seconds since the
+/// epoch) is visible under the given cutoff. The boundary is inclusive.
+#[inline]
+pub fn message_within_history_window(received_at: u64, cutoff: Option<u64>) -> bool {
+    cutoff.is_none_or(|cutoff| received_at >= cutoff)
+}
+
 impl Server {
     async fn build_access_token(
         &self,
@@ -699,6 +710,32 @@ impl AccessToken {
                 .is_none_or(|permissions| permissions.get(permission as usize))
     }
 
+    /// Returns whether this token may access the full message history.
+    #[inline(always)]
+    pub fn can_retrieve_full_history(&self) -> bool {
+        self.has_permission(Permission::RetrieveFullHistory)
+    }
+
+    /// Inclusive lower bound (`received_at`, UTC seconds since epoch) applied to
+    /// message reads when full history is not enabled. `None` means unrestricted.
+    #[inline]
+    pub fn message_history_cutoff(&self) -> Option<u64> {
+        self.message_history_cutoff_at(now())
+    }
+
+    pub fn message_history_cutoff_at(&self, now: u64) -> Option<u64> {
+        (!self.can_retrieve_full_history()).then(|| now.saturating_sub(FULL_HISTORY_WINDOW_SECS))
+    }
+
+    #[inline]
+    pub fn is_message_visible(&self, received_at: u64) -> bool {
+        self.is_message_visible_at(received_at, now())
+    }
+
+    pub fn is_message_visible_at(&self, received_at: u64, now: u64) -> bool {
+        message_within_history_window(received_at, self.message_history_cutoff_at(now))
+    }
+
     pub fn assert_is_valid(self, remote_ip: IpAddr) -> trc::Result<Self> {
         if let Some(scope) = self.inner.scopes.get(self.scope_idx) {
             if !scope.allowed_ips.is_empty()
@@ -1331,6 +1368,41 @@ const fn data_type_permission(data_type: DataType) -> Option<Permission> {
         DataType::Quota => Some(Permission::JmapQuotaGet),
         DataType::ShareNotification => Some(Permission::JmapShareNotificationGet),
         DataType::Core | DataType::None => None,
+    }
+}
+
+#[cfg(test)]
+mod full_history_tests {
+    use super::*;
+
+    #[test]
+    fn full_history_permission_controls_cutoff() {
+        let now = 1_800_000_000;
+        let cutoff = now - FULL_HISTORY_WINDOW_SECS;
+
+        // Default user without the permission: rolling one-year window, inclusive.
+        let regular = AccessToken::from_permissions(1, [Permission::JmapEmailGet]);
+        assert!(!regular.can_retrieve_full_history());
+        assert_eq!(regular.message_history_cutoff_at(now), Some(cutoff));
+        assert!(regular.is_message_visible_at(cutoff, now));
+        assert!(regular.is_message_visible_at(cutoff + 1, now));
+        assert!(!regular.is_message_visible_at(cutoff - 1, now));
+
+        // Granting the permission removes the window entirely.
+        let privileged = AccessToken::from_permissions(
+            1,
+            [Permission::JmapEmailGet, Permission::RetrieveFullHistory],
+        );
+        assert!(privileged.can_retrieve_full_history());
+        assert_eq!(privileged.message_history_cutoff_at(now), None);
+        assert!(privileged.is_message_visible_at(0, now));
+    }
+
+    #[test]
+    fn history_window_helper_handles_none_and_boundary() {
+        assert!(message_within_history_window(0, None));
+        assert!(message_within_history_window(100, Some(100)));
+        assert!(!message_within_history_window(99, Some(100)));
     }
 }
 

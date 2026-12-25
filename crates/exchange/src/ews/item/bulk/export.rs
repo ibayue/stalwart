@@ -30,7 +30,7 @@ use crate::{
     },
 };
 use calcard::vcard::VCardVersion;
-use common::{MessageStoreCache, Server};
+use common::{MessageStoreCache, Server, cache::MessageHistoryFilter};
 use email::{
     cache::{MessageCacheFetch, email::MessageCacheAccess},
     message::messagedata::{KEYWORD_BITS, SERVER_SET_KEYWORDS},
@@ -71,7 +71,10 @@ pub(crate) async fn export_items(
     {
         Some((
             EmailIds::load(server, ctx).await?,
-            server.get_cached_messages(ctx.account.account_id).await?,
+            server
+                .get_cached_messages(ctx.account.account_id)
+                .await?
+                .history_for_access(&ctx.caller),
         ))
     } else {
         None

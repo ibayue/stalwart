@@ -17,6 +17,7 @@ use crate::{
 use common::{
     KV_EXCHANGE_SUBMIT, KV_LOCK_EXCHANGE_SUBMIT, Server,
     auth::{AccessToken, AccountInfo, oauth::scope::data_type_scopes},
+    cache::MessageHistoryFilter,
     network::{ServerInstance, memory::MemoryReservation, stream::NullIo},
 };
 use email::{
@@ -680,7 +681,12 @@ impl SubmitTask {
             if !matches!(outcome, Some(Ok(CommitOutcome::Conflict))) {
                 break;
             }
-            let data = match self.server.get_cached_messages(self.account_id).await {
+            let data = match self
+                .server
+                .get_cached_messages(self.account_id)
+                .await
+                .map(|cache| cache.history_for_access(&self.access_token))
+            {
                 Ok(cache) => cache.message_data(document_id),
                 Err(err) => return Some(Err(err.caused_by(trc::location!()))),
             };

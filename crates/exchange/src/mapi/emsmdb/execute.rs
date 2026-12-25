@@ -30,7 +30,10 @@ use calcard::common::timezone::Tz;
 use common::{
     MessageStoreCache,
     auth::AccountInfo,
-    cache::exchange::{ExchangeAccountCache, ItemKey},
+    cache::{
+        MessageHistoryFilter,
+        exchange::{ExchangeAccountCache, ItemKey},
+    },
 };
 use email::cache::{MessageCacheFetch, email::MessageCacheAccess};
 use exchange_proto::convert::model::PropBag as ContentBag;
@@ -299,7 +302,12 @@ impl<'o> RopContext<'_, 'o> {
         let server = self.request.server;
         let exchange = server.get_cached_exchange(id).await?;
         let messages = if self.types.contains(DataType::Email) {
-            Some(server.get_cached_messages(id).await?)
+            Some(
+                server
+                    .get_cached_messages(id)
+                    .await?
+                    .history_for_access(self.request.access_token),
+            )
         } else {
             None
         };

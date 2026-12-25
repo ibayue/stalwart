@@ -13,7 +13,7 @@ use crate::{
     },
     store::{FolderKind, FolderRef},
 };
-use common::{GroupwareResources, MessageStoreCache, Server};
+use common::{GroupwareResources, MessageStoreCache, Server, cache::MessageHistoryFilter};
 use email::cache::{MessageCacheFetch, mailbox::MailboxCacheAccess};
 use exchange_proto::{
     ews::{schema::DelegateFolderPermissionLevel, types::delegate::DelegatePermissions},
@@ -156,7 +156,12 @@ impl DelegateFolders {
             let grants = match kind {
                 FolderKind::Mailbox => {
                     if mailboxes.is_none() {
-                        mailboxes = Some(server.get_cached_messages(account_id).await?);
+                        mailboxes = Some(
+                            server
+                                .get_cached_messages(account_id)
+                                .await?
+                                .history_for_access(&ctx.caller),
+                        );
                     }
                     mailboxes
                         .as_deref()

@@ -56,7 +56,7 @@ use crate::{
     receipt::{ReceiptAction, ReceiptBatch, ReceiptKind, may_send_receipts, receipt_pending},
 };
 use ahash::AHashMap;
-use common::{Server, config::mailstore::limits::EmailLimits};
+use common::{Server, cache::MessageHistoryFilter, config::mailstore::limits::EmailLimits};
 use email::{
     cache::{MessageCacheFetch, email::MessageCacheAccess, mailbox::MailboxCacheAccess},
     sieve::rules::SenderListKind,
@@ -123,7 +123,10 @@ pub(crate) async fn delete_item(
         let suppressed = request.suppress_read_receipts.unwrap_or(false);
         let mut receipts =
             if may_send_receipts(caller.access_token, account_id) && (!suppressed || to_trash) {
-                let cache = server.get_cached_messages(account_id).await?;
+                let cache = server
+                    .get_cached_messages(account_id)
+                    .await?
+                    .history_for_access(caller.access_token);
                 let junk_id = cache
                     .mailbox_by_role(&SpecialUse::Junk)
                     .map(|mailbox| mailbox.document_id);
@@ -775,7 +778,10 @@ async fn copy_mail(
 ) -> trc::Result<()> {
     let account_id = ctx.account.account_id;
     let ids = EmailIds::load(server, ctx).await?;
-    let cache = server.get_cached_messages(account_id).await?;
+    let cache = server
+        .get_cached_messages(account_id)
+        .await?
+        .history_for_access(caller.access_token);
     let mut copier = MailCopier::new(
         server,
         caller.access_token,

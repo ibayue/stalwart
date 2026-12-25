@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-use common::{Server, network::ServerInstance};
+use common::{Server, auth::AccessToken, network::ServerInstance};
 use compact_str::format_compact;
 use email::{
     cache::{MessageCacheFetch, email::MessageCacheAccess},
@@ -48,6 +48,7 @@ pub trait JmapMdnSend: Sync + Send {
     fn mdn_send<'x>(
         &self,
         request: MdnSendRequest<'x>,
+        access_token: &AccessToken,
         instance: &Arc<ServerInstance>,
         session_id: u64,
         next_call: &mut Option<Call<RequestMethod<'x>>>,
@@ -58,6 +59,7 @@ impl JmapMdnSend for Server {
     async fn mdn_send<'x>(
         &self,
         request: MdnSendRequest<'x>,
+        access_token: &AccessToken,
         instance: &Arc<ServerInstance>,
         session_id: u64,
         next_call: &mut Option<Call<RequestMethod<'x>>>,
@@ -164,7 +166,10 @@ impl JmapMdnSend for Server {
                 );
                 continue;
             };
-            let Some(message) = cache.email_by_jmap_id(email_id) else {
+            let Some(message) = cache
+                .email_by_jmap_id(email_id)
+                .filter(|message| access_token.is_message_visible(message.received_at()))
+            else {
                 response.not_sent.append(
                     create_id,
                     SetError::not_found().with_description("Email not found."),

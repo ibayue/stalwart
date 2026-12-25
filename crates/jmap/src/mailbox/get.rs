@@ -128,7 +128,7 @@ impl MailboxGet for Server {
                     MailboxProperty::TotalEmails | MailboxProperty::UnreadEmails
                 )
             }) {
-            cache.mailbox_counters(
+            cache.mailbox_counters_filtered(
                 ids.iter().map(Id::document_id).filter(|document_id| {
                     cache.mailbox_by_id(document_id).is_some()
                         && shared_ids
@@ -136,6 +136,7 @@ impl MailboxGet for Server {
                             .is_none_or(|ids| ids.contains(*document_id))
                 }),
                 count_threads,
+                access_token.message_history_cutoff(),
             )
         } else {
             AHashMap::new()

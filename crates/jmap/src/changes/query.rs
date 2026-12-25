@@ -105,12 +105,13 @@ impl QueryChanges for Server {
                         .await
                         .caused_by(trc::location!())?;
                     let access = if access_token.is_shared(account_id) {
-                        MessageAccess::Mailboxes(
+                        MessageAccess::mailboxes(
                             cache.shared_mailboxes(access_token, Acl::ReadItems),
                         )
                     } else {
-                        MessageAccess::All
-                    };
+                        MessageAccess::all()
+                    }
+                    .with_cutoff(access_token.message_history_cutoff());
                     changes.updated.extend(
                         cache
                             .emails

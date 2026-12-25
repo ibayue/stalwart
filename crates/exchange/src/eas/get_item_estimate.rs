@@ -15,7 +15,7 @@ use super::{
 };
 use crate::folders::{ExchangeFolders, FolderNode, FolderTree};
 use ::email::cache::MessageCacheFetch;
-use common::{MessageStoreCache, Server};
+use common::{MessageStoreCache, Server, cache::MessageHistoryFilter};
 use exchange_proto::eas::{
     commands::{
         SyncKeyStr,
@@ -186,9 +186,11 @@ impl EasGetItemEstimate for Server {
                 (Some(folder), _) => {
                     let cache = match &scope.cache {
                         Some(cache) => cache,
-                        None => scope
-                            .cache
-                            .insert(self.get_cached_messages(ctx.account_id).await?),
+                        None => scope.cache.insert(
+                            self.get_cached_messages(ctx.account_id)
+                                .await?
+                                .history_for_access(&ctx.access_token),
+                        ),
                     };
                     pending_changes(
                         self,

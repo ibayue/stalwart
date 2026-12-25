@@ -371,47 +371,104 @@ impl MailboxCounters {
     }
 }
 
-pub enum MessageAccess {
-    All,
-    Mailboxes(RoaringBitmap),
+#[derive(Debug, Clone, Default)]
+pub struct MessageAccess {
+    mailboxes: Option<RoaringBitmap>,
+    cutoff: Option<u64>,
 }
 
 impl MessageAccess {
+    pub fn all() -> Self {
+        Self {
+            mailboxes: None,
+            cutoff: None,
+        }
+    }
+
+    pub fn mailboxes(mailboxes: RoaringBitmap) -> Self {
+        Self {
+            mailboxes: Some(mailboxes),
+            cutoff: None,
+        }
+    }
+
+    /// Restricts access to messages whose `received_at` is at least `cutoff`
+    /// (inclusive). `None` removes the restriction.
+    pub fn with_cutoff(mut self, cutoff: Option<u64>) -> Self {
+        self.cutoff = cutoff;
+        self
+    }
+
+    pub fn from_token(
+        access_token: &AccessToken,
+        cache: &MessageStoreCache,
+        account_id: u32,
+        shared_acl: Acl,
+    ) -> Self {
+        let access = if access_token.is_shared(account_id) {
+            MessageAccess::mailboxes(cache.shared_mailboxes(access_token, shared_acl))
+        } else {
+            MessageAccess::all()
+        };
+        access.with_cutoff(access_token.message_history_cutoff())
+    }
+
+    #[inline]
+    pub fn is_unrestricted(&self) -> bool {
+        self.mailboxes.is_none() && self.cutoff.is_none()
+    }
+
+    #[inline]
+    pub fn has_mailbox_restriction(&self) -> bool {
+        self.mailboxes.is_some()
+    }
+
+    #[inline]
+    pub fn cutoff(&self) -> Option<u64> {
+        self.cutoff
+    }
+
+    #[inline]
+    pub fn allows_received_at(&self, received_at: u64) -> bool {
+        common::auth::message_within_history_window(received_at, self.cutoff)
+    }
+
     #[inline]
     pub fn allows(&self, message: MessageRef<'_>) -> bool {
-        match self {
-            MessageAccess::All => true,
-            MessageAccess::Mailboxes(mailboxes) => message
-                .mailboxes()
-                .iter()
-                .any(|uid| mailboxes.contains(uid.mailbox_id)),
-        }
+        self.allows_received_at(message.received_at())
+            && match &self.mailboxes {
+                None => true,
+                Some(mailboxes) => message
+                    .mailboxes()
+                    .iter()
+                    .any(|uid| mailboxes.contains(uid.mailbox_id)),
+            }
     }
 
     #[inline]
     pub fn allows_all(&self, message: MessageRef<'_>) -> bool {
-        match self {
-            MessageAccess::All => true,
-            MessageAccess::Mailboxes(mailboxes) => message
-                .mailboxes()
-                .iter()
-                .all(|uid| mailboxes.contains(uid.mailbox_id)),
-        }
+        self.allows_received_at(message.received_at())
+            && match &self.mailboxes {
+                None => true,
+                Some(mailboxes) => message
+                    .mailboxes()
+                    .iter()
+                    .all(|uid| mailboxes.contains(uid.mailbox_id)),
+            }
     }
 
     #[inline]
     pub fn allows_mailbox(&self, mailbox_id: u32) -> bool {
-        match self {
-            MessageAccess::All => true,
-            MessageAccess::Mailboxes(mailboxes) => mailboxes.contains(mailbox_id),
+        match &self.mailboxes {
+            None => true,
+            Some(mailboxes) => mailboxes.contains(mailbox_id),
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        match self {
-            MessageAccess::All => false,
-            MessageAccess::Mailboxes(mailboxes) => mailboxes.is_empty(),
-        }
+        self.mailboxes
+            .as_ref()
+            .is_some_and(|mailboxes| mailboxes.is_empty())
     }
 }
 
@@ -454,6 +511,15 @@ pub trait MessageCacheAccess {
         &self,
         mailbox_ids: impl IntoIterator<Item = u32>,
         count_threads: bool,
+    ) -> AHashMap<u32, MailboxCounters> {
+        self.mailbox_counters_filtered(mailbox_ids, count_threads, None)
+    }
+
+    fn mailbox_counters_filtered(
+        &self,
+        mailbox_ids: impl IntoIterator<Item = u32>,
+        count_threads: bool,
+        cutoff: Option<u64>,
     ) -> AHashMap<u32, MailboxCounters>;
 
     fn shared_messages(
@@ -575,7 +641,8 @@ impl MessageCacheAccess for MessageStoreCache {
         access_token: &AccessToken,
         check_acls: impl Into<Bitmap<Acl>> + Sync + Send,
     ) -> RoaringBitmap {
-        let access = MessageAccess::Mailboxes(self.shared_mailboxes(access_token, check_acls));
+        let access = MessageAccess::mailboxes(self.shared_mailboxes(access_token, check_acls))
+            .with_cutoff(access_token.message_history_cutoff());
         if access.is_empty() {
             return RoaringBitmap::new();
         }
@@ -591,10 +658,11 @@ impl MessageCacheAccess for MessageStoreCache {
             .unwrap_or_else(|_| RoaringBitmap::from_iter(self.emails.document_ids()))
     }
 
-    fn mailbox_counters(
+    fn mailbox_counters_filtered(
         &self,
         mailbox_ids: impl IntoIterator<Item = u32>,
         count_threads: bool,
+        cutoff: Option<u64>,
     ) -> AHashMap<u32, MailboxCounters> {
         let mut counters = mailbox_ids
             .into_iter()
@@ -605,6 +673,9 @@ impl MessageCacheAccess for MessageStoreCache {
         }
 
         for message in self.emails.iter() {
+            if !common::auth::message_within_history_window(message.received_at(), cutoff) {
+                continue;
+            }
             let mailboxes = message.mailboxes();
             let mut is_unread = None;
             for (pos, uid) in mailboxes.iter().enumerate() {
@@ -692,6 +763,175 @@ impl MessageCacheAccess for MessageStoreCache {
                 .iter()
                 .any(|n| n.as_str() == name),
         }
+    }
+}
+
+#[cfg(test)]
+mod full_history_tests {
+    use super::*;
+    use crate::message::query::{MailCondition, MailFilter, QueryFilter};
+    use common::{
+        MailboxesCache, MessageCache, MessageUid, MessageUpdateLock, RefreshState, Verification,
+    };
+    use nlp::language::Language;
+    use registry::schema::enums::Permission;
+    use tinyvec::TinyVec;
+
+    const OLD_RECEIVED_AT: u64 = 1_000_000;
+    const NEW_RECEIVED_AT: u64 = 2_000_000;
+    const CUTOFF: u64 = 1_500_000;
+
+    fn message(
+        document_id: u32,
+        received_at: u64,
+        mailbox_id: u32,
+        uid: u32,
+        thread_id: u32,
+    ) -> MessageCache {
+        let mut mailboxes: TinyVec<[MessageUid; 2]> = TinyVec::new();
+        mailboxes.push(MessageUid { mailbox_id, uid });
+        MessageCache::new(document_id, mailboxes, 0, thread_id, 1, 100, received_at, 0)
+    }
+
+    fn cache_at(old_received_at: u64, new_received_at: u64) -> Arc<MessageStoreCache> {
+        Arc::new(MessageStoreCache {
+            emails: Arc::new(MessagesCache::new(
+                1,
+                vec![
+                    message(1, old_received_at, 1, 1, 10),
+                    message(2, new_received_at, 1, 2, 11),
+                ],
+                Vec::new(),
+            )),
+            mailboxes: Arc::new(MailboxesCache {
+                change_id: 0,
+                index: Default::default(),
+                items: Box::new([]),
+                size: 0,
+            }),
+            update_lock: Arc::new(MessageUpdateLock::default()),
+            refresh: Arc::new(RefreshState::default()),
+            last_change_id: 1,
+            size: 0,
+            verification: Verification::default(),
+        })
+    }
+
+    fn cache() -> Arc<MessageStoreCache> {
+        cache_at(OLD_RECEIVED_AT, NEW_RECEIVED_AT)
+    }
+
+    #[test]
+    fn message_access_enforces_cutoff() {
+        let cache = cache();
+        let old = cache.email_by_id(&1).unwrap();
+        let new = cache.email_by_id(&2).unwrap();
+
+        let restricted = MessageAccess::all().with_cutoff(Some(CUTOFF));
+        assert!(restricted.allows(new));
+        assert!(!restricted.allows(old));
+        assert!(restricted.allows_all(new));
+        assert!(!restricted.allows_all(old));
+
+        let unrestricted = MessageAccess::all();
+        assert!(unrestricted.allows(old));
+        assert!(unrestricted.allows(new));
+    }
+
+    #[test]
+    fn message_access_from_token_uses_permission() {
+        let now = store::write::now();
+        let cache = cache_at(
+            now.saturating_sub(common::auth::FULL_HISTORY_WINDOW_SECS + 86_400),
+            now.saturating_sub(86_400),
+        );
+        let old = cache.email_by_id(&1).unwrap();
+        let new = cache.email_by_id(&2).unwrap();
+
+        let regular =
+            AccessToken::from_permissions(1, [Permission::JmapEmailGet, Permission::ImapFetch]);
+        let access = MessageAccess::from_token(&regular, &cache, 1, Acl::ReadItems);
+        assert!(access.cutoff().is_some());
+        assert!(access.allows(new));
+        assert!(!access.allows(old));
+
+        let privileged = AccessToken::from_permissions(
+            1,
+            [
+                Permission::JmapEmailGet,
+                Permission::ImapFetch,
+                Permission::RetrieveFullHistory,
+            ],
+        );
+        let access = MessageAccess::from_token(&privileged, &cache, 1, Acl::ReadItems);
+        assert!(access.is_unrestricted());
+        assert!(access.allows(old));
+        assert!(access.allows(new));
+    }
+
+    #[test]
+    fn mailbox_counters_respect_cutoff() {
+        let cache = cache();
+        let all = cache.mailbox_counters([1], true);
+        assert_eq!(all[&1].total, 2);
+        assert_eq!(all[&1].threads.len(), 2);
+
+        let windowed = cache.mailbox_counters_filtered([1], true, Some(CUTOFF));
+        assert_eq!(windowed[&1].total, 1);
+        assert_eq!(windowed[&1].unread, 1);
+        assert_eq!(windowed[&1].threads.len(), 1);
+    }
+
+    #[test]
+    fn query_filter_hides_messages_outside_window() {
+        let cache = cache();
+        let parse = |access: MessageAccess| {
+            QueryFilter::parse(
+                vec![MailFilter::Condition(MailCondition::InMailbox(1))],
+                &cache,
+                access,
+                Language::None,
+            )
+            .unwrap()
+        };
+
+        let mut restricted = parse(MessageAccess::all().with_cutoff(Some(CUTOFF)));
+        assert_eq!(
+            restricted.readable(&cache).iter().collect::<Vec<_>>(),
+            vec![2]
+        );
+        let row = restricted.into_row();
+        let matched = cache
+            .emails
+            .iter()
+            .filter(|message| row.matches(*message))
+            .map(|message| message.document_id())
+            .collect::<Vec<_>>();
+        assert_eq!(matched, vec![2]);
+
+        let mut unrestricted = parse(MessageAccess::all());
+        assert_eq!(
+            unrestricted.readable(&cache).iter().collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+    }
+
+    #[test]
+    fn query_filter_visible_mask_hides_messages_outside_window() {
+        let cache = cache();
+        let mut filter = QueryFilter::parse(
+            vec![MailFilter::Condition(MailCondition::Text(
+                crate::message::query::MailTextField::Body,
+                "hello".to_string(),
+            ))],
+            &cache,
+            MessageAccess::all().with_cutoff(Some(CUTOFF)),
+            Language::None,
+        )
+        .unwrap();
+        let visible = filter.visible(&cache).unwrap();
+        assert!(!visible.contains(1));
+        assert!(visible.contains(2));
     }
 }
 

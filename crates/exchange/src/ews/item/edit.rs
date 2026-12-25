@@ -16,7 +16,7 @@ use crate::{
         },
     },
 };
-use common::{MessageStoreCache, Server};
+use common::{MessageStoreCache, Server, cache::MessageHistoryFilter};
 use email::cache::{MessageCacheFetch, email::MessageCacheAccess};
 use store::{
     roaring::RoaringBitmap,
@@ -114,7 +114,10 @@ pub(crate) async fn commit_edits<T>(
     items: &[T],
     mut plan: impl FnMut(&mut EditRound<'_>, &T) -> trc::Result<Result<Edited, ItemError>>,
 ) -> trc::Result<Committed> {
-    let mut cache = server.get_cached_messages(account_id).await?;
+    let mut cache = server
+        .get_cached_messages(account_id)
+        .await?
+        .history_for_access(caller.access_token);
     let mut attempt = Attempt::First;
     let mut previous = RoaringBitmap::new();
     let mut outcomes = Vec::with_capacity(items.len());
@@ -144,7 +147,10 @@ pub(crate) async fn commit_edits<T>(
             CommitOutcome::Conflict => {
                 previous |= touched;
                 attempt = Attempt::Retry;
-                cache = server.get_cached_messages(account_id).await?;
+                cache = server
+                    .get_cached_messages(account_id)
+                    .await?
+                    .history_for_access(caller.access_token);
             }
         }
     }
@@ -191,7 +197,10 @@ pub(crate) async fn write_object(
         .await?;
     let max_size = server.core.exchange.max_object_size;
     for _ in 0..MAX_ATTEMPTS {
-        let cache = server.get_cached_messages(account_id).await?;
+        let cache = server
+            .get_cached_messages(account_id)
+            .await?
+            .history_for_access(caller.access_token);
         let Some(data) = cache
             .message_data(document_id)
             .filter(|data| data.has_mailbox_id(item.mailbox_id))

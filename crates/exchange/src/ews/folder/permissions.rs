@@ -18,7 +18,9 @@ use crate::{
     store::{FolderKind, FolderRef},
 };
 use ahash::AHashMap;
-use common::{GroupwareResources, MessageStoreCache, Server, auth::AccessToken};
+use common::{
+    GroupwareResources, MessageStoreCache, Server, auth::AccessToken, cache::MessageHistoryFilter,
+};
 use email::cache::{MessageCacheFetch, mailbox::MailboxCacheAccess};
 use exchange_proto::ews::{
     Status,
@@ -485,7 +487,12 @@ impl FolderPermissions {
             let grants = match kind {
                 FolderKind::Mailbox if data_types.contains(DataType::Email) => {
                     if mailboxes.is_none() {
-                        mailboxes = Some(server.get_cached_messages(account_id).await?);
+                        mailboxes = Some(
+                            server
+                                .get_cached_messages(account_id)
+                                .await?
+                                .history_for_access(caller),
+                        );
                     }
                     mailboxes
                         .as_deref()

@@ -102,9 +102,10 @@ impl JmapEmailCopy for Server {
             .await
             .caused_by(trc::location!())?;
         let from_access = if access_token.is_member(from_account_id) {
-            MessageAccess::All
+            MessageAccess::all().with_cutoff(access_token.message_history_cutoff())
         } else {
-            MessageAccess::Mailboxes(from_cache.shared_mailboxes(access_token, Acl::ReadItems))
+            MessageAccess::mailboxes(from_cache.shared_mailboxes(access_token, Acl::ReadItems))
+                .with_cutoff(access_token.message_history_cutoff())
         };
 
         let can_add_mailbox_ids = if access_token.is_shared(account_id) {

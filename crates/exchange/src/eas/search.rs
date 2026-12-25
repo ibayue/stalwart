@@ -25,7 +25,10 @@ use crate::{
     store::{FolderKind, FolderRef},
 };
 use ::email::cache::{MessageCacheFetch, email::MessageCacheAccess};
-use common::{MessageStoreCache, Server, cache::exchange::ExchangeAccountCache};
+use common::{
+    MessageStoreCache, Server,
+    cache::{MessageHistoryFilter, exchange::ExchangeAccountCache},
+};
 use exchange_proto::{
     common::token::TokenBuf,
     eas::{
@@ -213,7 +216,10 @@ async fn mailbox_search(
             CommonStatus::BODY_PART_PREFERENCE_TYPE_NOT_SUPPORTED.into(),
         ));
     }
-    let cache = server.get_cached_messages(ctx.account_id).await?;
+    let cache = server
+        .get_cached_messages(ctx.account_id)
+        .await?
+        .history_for_access(&ctx.access_token);
     let mut search = MailSearch::default();
     let mut builder = QueryBuilder {
         scope: QueryScope::Mail {

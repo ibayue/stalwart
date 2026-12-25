@@ -177,6 +177,8 @@ impl<T: SessionStream> SessionData<T> {
                     .in_mailbox_with_keyword(mailbox.id.mailbox_id, &Keyword::Deleted)
                     .map(|m| m.document_id()),
             );
+            // Never expunge messages hidden by the account history window
+            deleted_ids &= mailbox.view.lock().document_ids();
 
             // Filter by sequence
             if let Some(sequence) = &sequence {

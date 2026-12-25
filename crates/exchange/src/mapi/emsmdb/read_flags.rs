@@ -22,7 +22,8 @@ use crate::{
     store::{FolderKind, FolderRef},
 };
 use common::{
-    MessageStoreCache, Server, cache::exchange::ExchangeAccountCache,
+    MessageStoreCache, Server,
+    cache::{MessageHistoryFilter, exchange::ExchangeAccountCache},
     config::mailstore::limits::EmailLimits,
 };
 use email::{
@@ -389,7 +390,10 @@ impl RopContext<'_, '_> {
         };
         let server = self.request.server;
         let session_id = u64::try_from(self.session & u128::from(u64::MAX)).unwrap_or_default();
-        let mut cache = server.get_cached_messages(mailbox_id).await?;
+        let mut cache = server
+            .get_cached_messages(mailbox_id)
+            .await?
+            .history_for_access(access_token);
         let mut requests = ReceiptRequests::default();
         let exchange = self.mailbox(mailbox_id).await?.exchange;
         for _ in 0..MAX_STATE_ATTEMPTS {
@@ -491,7 +495,10 @@ impl RopContext<'_, '_> {
                     });
                 }
                 CommitOutcome::Conflict => {
-                    cache = server.get_cached_messages(mailbox_id).await?;
+                    cache = server
+                        .get_cached_messages(mailbox_id)
+                        .await?
+                        .history_for_access(access_token);
                 }
             }
         }

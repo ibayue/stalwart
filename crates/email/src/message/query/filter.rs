@@ -284,12 +284,13 @@ impl QueryFilter {
     }
 
     pub fn readable(&mut self, cache: &MessageStoreCache) -> RoaringBitmap {
-        match &self.row.access {
-            MessageAccess::All => cache.email_document_ids(),
-            access => self
-                .visible
+        if self.row.access.is_unrestricted() {
+            cache.email_document_ids()
+        } else {
+            let access = &self.row.access;
+            self.visible
                 .take()
-                .unwrap_or_else(|| readable_ids(cache, access)),
+                .unwrap_or_else(|| readable_ids(cache, access))
         }
     }
 
@@ -297,11 +298,15 @@ impl QueryFilter {
         let QueryFilter {
             mut row, visible, ..
         } = self;
-        if matches!(row.access, MessageAccess::Mailboxes(_)) {
-            row.residual = row.residual.or(visible);
-            if row.residual.is_some() {
-                row.access = MessageAccess::All;
-            }
+        if row.access.has_mailbox_restriction()
+            && let Some(visible) = visible
+        {
+            row.residual = Some(match row.residual.take() {
+                Some(existing) => existing & visible,
+                None => visible,
+            });
+            let cutoff = row.access.cutoff();
+            row.access = MessageAccess::all().with_cutoff(cutoff);
         }
         row
     }
@@ -397,9 +402,10 @@ fn visible_ids<'x>(
     access: &MessageAccess,
     visible: &'x mut Option<RoaringBitmap>,
 ) -> Option<&'x RoaringBitmap> {
-    match access {
-        MessageAccess::All => None,
-        access => Some(visible.get_or_insert_with(|| readable_ids(cache, access))),
+    if access.is_unrestricted() {
+        None
+    } else {
+        Some(visible.get_or_insert_with(|| readable_ids(cache, access)))
     }
 }
 

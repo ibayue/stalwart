@@ -28,7 +28,8 @@ use crate::{
     store::{FolderKind, FolderRef},
 };
 use common::{
-    MessageStoreCache, Server, cache::exchange_sessions::ExchangeSessionLimit,
+    MessageStoreCache, Server,
+    cache::{MessageHistoryFilter, exchange_sessions::ExchangeSessionLimit},
     network::memory::MemoryClass,
 };
 use email::cache::{MessageCacheFetch, email::MessageCacheAccess};
@@ -131,7 +132,10 @@ impl Snapshot {
         }
         Ok(Snapshot {
             tree: ctx.folder_tree(server).await?,
-            messages: server.get_cached_messages(account_id).await?,
+            messages: server
+                .get_cached_messages(account_id)
+                .await?
+                .history_for_access(&ctx.caller),
             ids: EmailIds::load(server, ctx).await?,
             groupware,
         })

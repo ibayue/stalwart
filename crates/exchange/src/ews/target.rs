@@ -9,7 +9,7 @@ use crate::folders::{
     ExchangeFolders, FolderTree,
     access::{DelegateRights, LogonAccess, ViewRights},
 };
-use common::Server;
+use common::{Server, cache::MessageHistoryFilter};
 use email::cache::MessageCacheFetch;
 use exchange_proto::ews::{EwsRequest, requests::RequestTarget};
 use groupware::cache::GroupwareCache;
@@ -151,7 +151,12 @@ async fn delegate_rights(
     let types = ctx.account.data_types;
     let tree = Arc::new(server.exchange_folder_tree(account_id, types).await?);
     let mailboxes = if types.contains(DataType::Email) {
-        Some(server.get_cached_messages(account_id).await?)
+        Some(
+            server
+                .get_cached_messages(account_id)
+                .await?
+                .history_for_access(&ctx.caller),
+        )
     } else {
         None
     };

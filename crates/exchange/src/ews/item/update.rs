@@ -43,7 +43,7 @@ use crate::{
     receipt::{ReceiptAction, ReceiptBatch, ReceiptKind, may_send_receipts, receipt_pending},
 };
 use ahash::AHashSet;
-use common::{Server, config::mailstore::limits::EmailLimits};
+use common::{Server, cache::MessageHistoryFilter, config::mailstore::limits::EmailLimits};
 use email::cache::{MessageCacheFetch, email::MessageCacheAccess, mailbox::MailboxCacheAccess};
 use exchange_proto::{
     common::time::UtcSeconds,
@@ -251,7 +251,10 @@ pub(crate) async fn update_item(
                 repeated.insert(item.document_id);
             }
         }
-        let cache = server.get_cached_messages(account_id).await?;
+        let cache = server
+            .get_cached_messages(account_id)
+            .await?
+            .history_for_access(caller.access_token);
         for entry in &mut planned {
             let (document_id, expected_change) = match entry {
                 Planned::Flags(plan, _) => (plan.item.document_id, plan.expected_change),
@@ -278,7 +281,10 @@ pub(crate) async fn update_item(
     let mut receipts = if may_send_receipts(caller.access_token, account_id)
         && planned.iter().any(reads)
     {
-        let cache = server.get_cached_messages(account_id).await?;
+        let cache = server
+            .get_cached_messages(account_id)
+            .await?
+            .history_for_access(caller.access_token);
         let junk_id = cache
             .mailbox_by_role(&SpecialUse::Junk)
             .map(|mailbox| mailbox.document_id);

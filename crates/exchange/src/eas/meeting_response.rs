@@ -28,7 +28,7 @@ use ::email::{
     message::metadata::{AddressHeader, ArchivedMessageMetadata, MetadataRow, Occurrence},
 };
 use calcard::icalendar::ICalendar;
-use common::{GroupwareResources, Server, auth::AccountInfo};
+use common::{GroupwareResources, Server, auth::AccountInfo, cache::MessageHistoryFilter};
 use compact_str::ToCompactString;
 use exchange_proto::{
     common::token::TokenBuf,
@@ -356,7 +356,11 @@ impl Responder<'_> {
             return Ok(());
         }
         let account_id = self.ctx.account_id;
-        let mut cache = self.server.get_cached_messages(account_id).await?;
+        let mut cache = self
+            .server
+            .get_cached_messages(account_id)
+            .await?
+            .history_for_access(&self.ctx.access_token);
         for _ in 0..MAX_STATE_ATTEMPTS {
             let Some(trash_id) = cache
                 .mailbox_by_role(&SpecialUse::Trash)
@@ -387,7 +391,11 @@ impl Responder<'_> {
             {
                 CommitOutcome::Committed(_) => return Ok(()),
                 CommitOutcome::Conflict => {
-                    cache = self.server.get_cached_messages(account_id).await?;
+                    cache = self
+                        .server
+                        .get_cached_messages(account_id)
+                        .await?
+                        .history_for_access(&self.ctx.access_token);
                 }
             }
         }
@@ -429,7 +437,11 @@ impl Responder<'_> {
         if !self.ctx.allows(EasDataKind::Calendar) {
             return Ok(Err(INVALID));
         }
-        let cache = self.server.get_cached_messages(account_id).await?;
+        let cache = self
+            .server
+            .get_cached_messages(account_id)
+            .await?
+            .history_for_access(&self.ctx.access_token);
         if !cache
             .email_by_id(&document_id)
             .is_some_and(|message| message.has_mailbox_id(mailbox_id))

@@ -30,7 +30,11 @@ pub struct Message {
 }
 
 impl<T: SessionStream> Session<T> {
-    pub async fn fetch_mailbox(&self, account_id: u32) -> trc::Result<Mailbox> {
+    pub async fn fetch_mailbox(
+        &self,
+        account_id: u32,
+        access_token: &common::auth::AccessToken,
+    ) -> trc::Result<Mailbox> {
         // Obtain UID validity
         let cache = self
             .server
@@ -51,6 +55,7 @@ impl<T: SessionStream> Session<T> {
         let mut messages = cache
             .emails
             .iter()
+            .filter(|message| access_token.is_message_visible(message.received_at()))
             .filter_map(|message| {
                 message
                     .mailboxes()

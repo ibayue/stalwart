@@ -35,6 +35,7 @@ pub trait BlobOperations: Sync + Send {
     fn blob_lookup(
         &self,
         request: BlobLookupRequest,
+        access_token: &AccessToken,
     ) -> impl Future<Output = trc::Result<BlobLookupResponse>> + Send;
 }
 
@@ -139,7 +140,11 @@ impl BlobOperations for Server {
         Ok(response)
     }
 
-    async fn blob_lookup(&self, request: BlobLookupRequest) -> trc::Result<BlobLookupResponse> {
+    async fn blob_lookup(
+        &self,
+        request: BlobLookupRequest,
+        access_token: &AccessToken,
+    ) -> trc::Result<BlobLookupResponse> {
         let mut type_names = Vec::with_capacity(request.type_names.len());
         for type_name in request.type_names {
             let MaybeInvalid::Value(type_name) = type_name else {
@@ -196,6 +201,10 @@ impl BlobOperations for Server {
                                 ))
                                 .await?
                             {
+                                if !access_token.is_message_visible(data.received_at) {
+                                    response.not_found.push(MaybeInvalid::Value(id));
+                                    continue;
+                                }
                                 if let Some(ids) = matched_ids.get_mut(&DataType::Email) {
                                     ids.push(Id::from_parts(data.thread_id, *document_id));
                                 }

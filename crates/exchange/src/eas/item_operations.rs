@@ -41,7 +41,10 @@ use ::email::{
     message::metadata::{MetadataRow, PartSource},
 };
 use bytes::Bytes;
-use common::{MessageStoreCache, Server, cache::exchange::ExchangeAccountCache};
+use common::{
+    MessageStoreCache, Server,
+    cache::{MessageHistoryFilter, exchange::ExchangeAccountCache},
+};
 use exchange_proto::{
     convert::ical::find_event_attachment,
     eas::{
@@ -135,7 +138,10 @@ impl EasItemOperations for Server {
         };
         let owner = ctx.resolve_item(reference).unwrap_or(FolderOwner::Own);
         let ctx = ctx.scoped(owner).unwrap_or(Cow::Borrowed(ctx));
-        let cache = self.get_cached_messages(ctx.account_id).await?;
+        let cache = self
+            .get_cached_messages(ctx.account_id)
+            .await?
+            .history_for_access(&ctx.access_token);
         let mut budget = FetchBudget(MAX_RESPONSE_BYTES);
         Ok(
             match load_attachment(self, &ctx, &cache, reference, None, &mut budget).await? {
@@ -863,7 +869,10 @@ async fn delete_child_folders(
     }
     if !children.is_empty() {
         *tree = None;
-        *cache = server.get_cached_messages(ctx.account_id).await?;
+        *cache = server
+            .get_cached_messages(ctx.account_id)
+            .await?
+            .history_for_access(&ctx.access_token);
     }
     Ok(if complete {
         ItemOperationsStatus::SUCCESS
@@ -909,7 +918,10 @@ async fn empty_mailbox(
                 return Ok(ItemOperationsStatus::SERVER_ERROR);
             }
         }
-        *cache = server.get_cached_messages(ctx.account_id).await?;
+        *cache = server
+            .get_cached_messages(ctx.account_id)
+            .await?
+            .history_for_access(&ctx.access_token);
     }
     Ok(ItemOperationsStatus::SERVER_ERROR)
 }
@@ -1009,7 +1021,10 @@ async fn move_conversation(
             }
             CommitOutcome::Committed(_) => committed = true,
         }
-        *cache = server.get_cached_messages(ctx.account_id).await?;
+        *cache = server
+            .get_cached_messages(ctx.account_id)
+            .await?
+            .history_for_access(&ctx.access_token);
     }
     Ok(move_failure(committed))
 }
@@ -1056,7 +1071,10 @@ async fn account_index<'c, 'x>(
         },
     };
     accounts.push(AccountState {
-        cache: server.get_cached_messages(ctx.account_id).await?,
+        cache: server
+            .get_cached_messages(ctx.account_id)
+            .await?
+            .history_for_access(&ctx.access_token),
         ctx,
         exchange: None,
         tree: None,

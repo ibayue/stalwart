@@ -31,7 +31,9 @@ use crate::{
 };
 use ahash::AHashMap;
 use common::{
-    GroupwareResources, Server, auth::AccessToken, cache::exchange::ExchangeAccountCache,
+    GroupwareResources, Server,
+    auth::AccessToken,
+    cache::{MessageHistoryFilter, exchange::ExchangeAccountCache},
 };
 use email::cache::MessageCacheFetch;
 use exchange_proto::{
@@ -485,7 +487,10 @@ impl FolderCounts {
             }
         }
         if mail && ctx.account.data_types.contains(DataType::Email) {
-            let cache = server.get_cached_messages(account_id).await?;
+            let cache = server
+                .get_cached_messages(account_id)
+                .await?
+                .history_for_access(&ctx.caller);
             counts.mail = entries
                 .filter_map(|entry| match entry.node {
                     FolderNode::Stored(FolderRef {

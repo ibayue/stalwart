@@ -27,5 +27,8 @@ compact_str = "0.10.0"
 [features]
 enterprise = ["directory/enterprise", "trc/enterprise", "store/enterprise", "common/enterprise", "email/enterprise", "utils/enterprise", "registry/enterprise"]
 
+[dev-dependencies]
+tinyvec = { version = "1.13.3", features = ["alloc"] }
+
 [lints]
 workspace = true

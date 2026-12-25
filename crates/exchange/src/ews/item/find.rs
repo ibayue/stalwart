@@ -32,7 +32,10 @@ use crate::{
     folders::FolderNode,
     store::{FolderKind, FolderRef},
 };
-use common::{MessageStoreCache, Server, cache::exchange::ExchangeAccountCache};
+use common::{
+    MessageStoreCache, Server,
+    cache::{MessageHistoryFilter, exchange::ExchangeAccountCache},
+};
 use email::{
     cache::{MessageCacheFetch, email::MessageCacheAccess},
     message::sortkeys::{EmailSortKeys, MessageSortField},
@@ -100,7 +103,10 @@ pub(crate) async fn find_item(
 ) -> trc::Result<HttpResponse> {
     let account_id = ctx.account.account_id;
     let tree = ctx.folder_tree(server).await?;
-    let cache = server.get_cached_messages(account_id).await?;
+    let cache = server
+        .get_cached_messages(account_id)
+        .await?
+        .history_for_access(&ctx.caller);
     let ids = EmailIds::load(server, ctx).await?;
     let mut shape = MailShape::new(&request.shape, ShapeUse::List);
     let mut receiver_loaded = false;

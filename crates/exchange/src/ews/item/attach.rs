@@ -38,7 +38,7 @@ use crate::{
     },
 };
 use ahash::AHashMap;
-use common::Server;
+use common::{Server, cache::MessageHistoryFilter};
 use email::{
     cache::{MessageCacheFetch, email::MessageCacheAccess},
     message::ingest::{IngestEmail, IngestSource},
@@ -386,7 +386,10 @@ pub(super) async fn rewrite_draft(
         Err(err) => return Ok(Err(err)),
     };
     for _ in 0..MAX_ATTEMPTS {
-        let cache = server.get_cached_messages(account_id).await?;
+        let cache = server
+            .get_cached_messages(account_id)
+            .await?
+            .history_for_access(&ctx.caller);
         let Some(data) = cache
             .message_data(document_id)
             .filter(|data| data.has_mailbox_id(item.mailbox_id))

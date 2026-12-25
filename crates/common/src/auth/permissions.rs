@@ -376,6 +376,15 @@ impl Default for DefaultPermissions {
                 Permission::FetchAnyBlob => {
                     default.superuser.push(permission);
                 }
+                Permission::RetrieveFullHistory => {
+                    default.superuser.push(permission);
+                    // SPDX-SnippetBegin
+                    // SPDX-FileCopyrightText: 2020 Stalwart Labs <hello@stalw.art>
+                    // SPDX-License-Identifier: LicenseRef-SEL
+                    #[cfg(feature = "enterprise")]
+                    default.tenant.push(permission);
+                    // SPDX-SnippetEnd
+                }
                 Permission::LiveDeliveryTest => {
                     default.superuser.push(permission);
                     // SPDX-SnippetBegin
@@ -491,5 +500,24 @@ impl BuildPermissions for Permissions {
             permission.set(*p as usize);
         }
         permission
+    }
+}
+
+#[cfg(test)]
+mod full_history_tests {
+    use super::*;
+
+    #[test]
+    fn retrieve_full_history_is_off_by_default_for_users() {
+        let defaults = DefaultPermissions::default();
+        assert!(!defaults.user.contains(&Permission::RetrieveFullHistory));
+        assert!(!defaults.group.contains(&Permission::RetrieveFullHistory));
+        assert!(
+            defaults
+                .superuser
+                .contains(&Permission::RetrieveFullHistory)
+        );
+        #[cfg(feature = "enterprise")]
+        assert!(defaults.tenant.contains(&Permission::RetrieveFullHistory));
     }
 }

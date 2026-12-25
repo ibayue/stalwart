@@ -27,7 +27,7 @@ use crate::{
         object::{ExchangeObject, ExchangeObjectStore, ReplacedEmail, StoredPlacement},
     },
 };
-use common::Server;
+use common::{Server, cache::MessageHistoryFilter};
 use email::{
     cache::{MessageCacheFetch, email::MessageCacheAccess},
     message::{
@@ -142,7 +142,10 @@ pub(super) async fn update_email(
     record: &EmailRecord<'_>,
 ) -> trc::Result<Result<ItemId<'static>, ItemError>> {
     let account_id = ids.account_id();
-    let cache = server.get_cached_messages(account_id).await?;
+    let cache = server
+        .get_cached_messages(account_id)
+        .await?
+        .history_for_access(caller.access_token);
     let item = match ids.resolve_item_id(ctx, &cache, id) {
         Ok(item) => MailItem {
             mailbox_id,
@@ -255,7 +258,10 @@ async fn replace(
     let wanted = record.system_bits() & !SERVER_SET_KEYWORDS;
     let count = wanted.count_ones() as usize + extra.len();
     for _ in 0..MAX_ATTEMPTS {
-        let cache = server.get_cached_messages(account_id).await?;
+        let cache = server
+            .get_cached_messages(account_id)
+            .await?
+            .history_for_access(caller.access_token);
         let Some(data) = cache
             .message_data(document_id)
             .filter(|data| data.has_mailbox_id(item.mailbox_id))

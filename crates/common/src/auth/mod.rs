@@ -35,6 +35,7 @@ use types::collection::Collection;
 use utils::{cache::CacheItemWeight, map::bitmap::Bitmap};
 
 pub mod access_token;
+pub use access_token::{FULL_HISTORY_WINDOW_SECS, message_within_history_window};
 pub mod active_script;
 pub mod authentication;
 pub mod credential;

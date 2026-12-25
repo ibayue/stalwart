@@ -63,7 +63,7 @@ use crate::{
     },
 };
 use calcard::common::timezone::Tz;
-use common::{Server, auth::AccountInfo, ipc::PushNotification};
+use common::{Server, auth::AccountInfo, cache::MessageHistoryFilter, ipc::PushNotification};
 use email::{
     cache::MessageCacheFetch,
     mailbox::JUNK_ID,
@@ -477,7 +477,10 @@ pub(crate) async fn create_item(
     {
         Some((
             EmailIds::load(server, ctx).await?,
-            server.get_cached_messages(account_id).await?,
+            server
+                .get_cached_messages(account_id)
+                .await?
+                .history_for_access(&ctx.caller),
         ))
     } else {
         None

@@ -1519,6 +1519,51 @@ impl MessagesCache {
         self.position(document_id).and_then(|p| self.at(p))
     }
 
+    /// Returns whether any message in this cache was received before `cutoff`.
+    #[inline]
+    pub fn has_messages_before(&self, cutoff: u64) -> bool {
+        self.iter()
+            .next()
+            .is_some_and(|message| message.received_at() < cutoff)
+    }
+
+    /// Returns a copy of this cache that only contains messages received at or
+    /// after `cutoff`. Ordering and change ids are preserved.
+    pub fn filtered_by_received_at(&self, cutoff: u64) -> Self {
+        if !self.has_messages_before(cutoff) {
+            return self.clone();
+        }
+
+        // Messages are ordered by `(received_at, document_id)` ascending, so the
+        // visible suffix can be collected from the end without scanning old
+        // messages one by one.
+        let mut items = self
+            .iter()
+            .rev()
+            .take_while(|message| message.received_at() >= cutoff)
+            .map(|message| MessageCache {
+                document_id: message.document_id(),
+                mailboxes: message.mailboxes().iter().copied().collect(),
+                keywords: message.keywords(),
+                thread_id: message.thread_id(),
+                change_id: message.change_id(),
+                size: message.size(),
+                received_at: message.received_at(),
+                sent_at: message.sent_at(),
+            })
+            .collect::<Vec<_>>();
+        items.reverse();
+
+        let visible: RoaringBitmap = items.iter().map(|message| message.document_id).collect();
+        let keywords = self
+            .keywords
+            .iter()
+            .filter(|entry| visible.contains(entry.document_id))
+            .cloned()
+            .collect();
+        Self::new(self.change_id, items, keywords)
+    }
+
     pub fn emptied_threads(
         &self,
         thread_ids: &RoaringBitmap,
@@ -1926,3 +1971,77 @@ impl<'x> MessageRef<'x> {
 #[rustfmt::skip]
 #[path = "../../../../../stalwart-tests/unit/common/src/cache/email/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod history_filter_tests {
+    use super::*;
+
+    fn message(document_id: u32, received_at: u64) -> MessageCache {
+        let mut mailboxes: TinyVec<[MessageUid; 2]> = TinyVec::new();
+        mailboxes.push(MessageUid {
+            mailbox_id: 1,
+            uid: document_id,
+        });
+        MessageCache::new(
+            document_id,
+            mailboxes,
+            0,
+            document_id,
+            1,
+            100,
+            received_at,
+            0,
+        )
+    }
+
+    fn cache() -> MessagesCache {
+        MessagesCache::new(
+            7,
+            vec![message(1, 100), message(2, 200), message(3, 300)],
+            vec![
+                CustomKeywords {
+                    names: Box::new(["old".into()]),
+                    document_id: 1,
+                },
+                CustomKeywords {
+                    names: Box::new(["boundary".into()]),
+                    document_id: 2,
+                },
+                CustomKeywords {
+                    names: Box::new(["new".into()]),
+                    document_id: 3,
+                },
+            ],
+        )
+    }
+
+    #[test]
+    fn filtered_by_received_at_hides_old_suffix_and_keywords() {
+        let cache = cache();
+        assert!(cache.has_messages_before(200));
+
+        let filtered = cache.filtered_by_received_at(200);
+        assert_eq!(filtered.change_id, 7);
+        assert_eq!(
+            filtered.iter().map(|m| m.document_id()).collect::<Vec<_>>(),
+            vec![2, 3]
+        );
+        assert_eq!(
+            filtered
+                .keywords()
+                .iter()
+                .map(|entry| entry.document_id)
+                .collect::<Vec<_>>(),
+            vec![2, 3]
+        );
+
+        // Inclusive window: nothing is hidden when the oldest message is at the cutoff.
+        assert!(!cache.has_messages_before(100));
+        let all = cache.filtered_by_received_at(100);
+        assert_eq!(all.len(), 3);
+
+        let empty = cache.filtered_by_received_at(400);
+        assert_eq!(empty.len(), 0);
+        assert!(empty.keywords().is_empty());
+    }
+}

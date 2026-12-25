@@ -137,9 +137,10 @@ impl EmailSearchSnippet for Server {
             .await
             .caused_by(trc::location!())?;
         let access = if access_token.is_member(account_id) {
-            MessageAccess::All
+            MessageAccess::all().with_cutoff(access_token.message_history_cutoff())
         } else {
-            MessageAccess::Mailboxes(cached_messages.shared_mailboxes(access_token, Acl::ReadItems))
+            MessageAccess::mailboxes(cached_messages.shared_mailboxes(access_token, Acl::ReadItems))
+                .with_cutoff(access_token.message_history_cutoff())
         };
 
         let mut response = GetSearchSnippetResponse {

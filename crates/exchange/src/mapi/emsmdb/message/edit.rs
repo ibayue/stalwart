@@ -28,6 +28,7 @@ use crate::{
     },
     store::{FolderKind, FolderRef, folder::FaiClientKey, object::ObjectVersion},
 };
+use common::cache::MessageHistoryFilter;
 use email::cache::{MessageCacheFetch, email::MessageCacheAccess, mailbox::MailboxCacheAccess};
 use exchange_proto::{
     ids::Eid,
@@ -607,6 +608,7 @@ impl RopContext<'_, '_> {
                 .get_cached_messages(source.mailbox_id)
                 .await
                 .caused_by(trc::location!())?
+                .history_for_access(self.request.access_token)
                 .in_mailbox(from)
                 .map(|message| message.document_id())
                 .collect::<Vec<_>>();
@@ -902,7 +904,8 @@ impl RopContext<'_, '_> {
         let cache = server
             .get_cached_messages(account_id)
             .await
-            .caused_by(trc::location!())?;
+            .caused_by(trc::location!())?
+            .history_for_access(self.request.access_token);
         if !cache.has_mailbox_id(&to) {
             return Err(RopError::Code(ErrorCode::OBJECT_DELETED));
         }
@@ -947,7 +950,8 @@ impl RopContext<'_, '_> {
         let mut cache = server
             .get_cached_messages(mailbox_id)
             .await
-            .caused_by(trc::location!())?;
+            .caused_by(trc::location!())?
+            .history_for_access(access_token);
         if op.to().is_some_and(|to| !cache.has_mailbox_id(&to)) {
             return Err(RopError::Code(ErrorCode::OBJECT_DELETED));
         }
@@ -998,7 +1002,8 @@ impl RopContext<'_, '_> {
                         cache = server
                             .get_cached_messages(mailbox_id)
                             .await
-                            .caused_by(trc::location!())?;
+                            .caused_by(trc::location!())?
+                            .history_for_access(access_token);
                     }
                 }
             }

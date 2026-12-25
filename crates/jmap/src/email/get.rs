@@ -176,9 +176,10 @@ impl EmailGet for Server {
             .await
             .caused_by(trc::location!())?;
         let access = if access_token.is_member(account_id) {
-            MessageAccess::All
+            MessageAccess::all().with_cutoff(access_token.message_history_cutoff())
         } else {
-            MessageAccess::Mailboxes(cache.shared_mailboxes(access_token, Acl::ReadItems))
+            MessageAccess::mailboxes(cache.shared_mailboxes(access_token, Acl::ReadItems))
+                .with_cutoff(access_token.message_history_cutoff())
         };
 
         let ids = if let Some(ids) = ids {

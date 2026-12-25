@@ -283,7 +283,17 @@ impl BlobDownload for Server {
                 document_id,
             } => {
                 if access_token.is_member(*account_id) {
-                    true
+                    if Collection::from(*collection) == Collection::Email {
+                        let cache = self
+                            .get_cached_messages(*account_id)
+                            .await
+                            .caused_by(trc::location!())?;
+                        cache.email_by_id(document_id).is_some_and(|message| {
+                            access_token.is_message_visible(message.received_at())
+                        })
+                    } else {
+                        true
+                    }
                 } else {
                     match Collection::from(*collection) {
                         Collection::Email => {
@@ -292,17 +302,18 @@ impl BlobDownload for Server {
                                 .await
                                 .caused_by(trc::location!())?;
                             cache.email_by_id(document_id).is_some_and(|message| {
-                                message.mailboxes().iter().any(|mailbox| {
-                                    cache.mailbox_by_id(&mailbox.mailbox_id).is_some_and(
-                                        |mailbox| {
-                                            mailbox
-                                                .acls
-                                                .as_slice()
-                                                .effective_acl(access_token)
-                                                .contains(Acl::ReadItems)
-                                        },
-                                    )
-                                })
+                                access_token.is_message_visible(message.received_at())
+                                    && message.mailboxes().iter().any(|mailbox| {
+                                        cache.mailbox_by_id(&mailbox.mailbox_id).is_some_and(
+                                            |mailbox| {
+                                                mailbox
+                                                    .acls
+                                                    .as_slice()
+                                                    .effective_acl(access_token)
+                                                    .contains(Acl::ReadItems)
+                                            },
+                                        )
+                                    })
                             })
                         }
                         Collection::FileNode => self

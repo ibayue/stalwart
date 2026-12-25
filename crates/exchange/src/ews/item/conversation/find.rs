@@ -20,7 +20,10 @@ use crate::{
     folders::access::ViewRights,
 };
 use ahash::AHashMap;
-use common::{MessageStoreCache, Server, cache::email::MessageRef};
+use common::{
+    MessageStoreCache, Server,
+    cache::{MessageHistoryFilter, email::MessageRef},
+};
 use email::cache::{MessageCacheFetch, email::MessageCacheAccess};
 use exchange_proto::{
     common::time::UtcSeconds,
@@ -193,7 +196,10 @@ async fn conversations(
     let Some(mailbox_id) = mailbox_of(parent.node) else {
         return Ok(Ok(FindConversationBody::default()));
     };
-    let cache = server.get_cached_messages(account_id).await?;
+    let cache = server
+        .get_cached_messages(account_id)
+        .await?
+        .history_for_access(&ctx.caller);
     let mut threads = AHashMap::<u32, ThreadTotals>::new();
     for message in cache.in_mailbox(mailbox_id) {
         threads

@@ -11387,6 +11387,7 @@ impl EnumImpl for Permission {
             b"fetchAnyBlob" => Permission::FetchAnyBlob,
             b"emailSend" => Permission::EmailSend,
             b"emailReceive" => Permission::EmailReceive,
+            b"retrieveFullHistory" => Permission::RetrieveFullHistory,
             b"calendarAlarmsSend" => Permission::CalendarAlarmsSend,
             b"calendarSchedulingSend" => Permission::CalendarSchedulingSend,
             b"calendarSchedulingReceive" => Permission::CalendarSchedulingReceive,
@@ -12128,6 +12129,7 @@ impl EnumImpl for Permission {
             b"fetchAnyBlob" => Permission::FetchAnyBlob,
             b"emailSend" => Permission::EmailSend,
             b"emailReceive" => Permission::EmailReceive,
+            b"retrieveFullHistory" => Permission::RetrieveFullHistory,
             b"calendarAlarmsSend" => Permission::CalendarAlarmsSend,
             b"calendarSchedulingSend" => Permission::CalendarSchedulingSend,
             b"calendarSchedulingReceive" => Permission::CalendarSchedulingReceive,
@@ -12830,6 +12832,7 @@ impl EnumImpl for Permission {
             Permission::FetchAnyBlob => "fetchAnyBlob",
             Permission::EmailSend => "emailSend",
             Permission::EmailReceive => "emailReceive",
+            Permission::RetrieveFullHistory => "retrieveFullHistory",
             Permission::CalendarAlarmsSend => "calendarAlarmsSend",
             Permission::CalendarSchedulingSend => "calendarSchedulingSend",
             Permission::CalendarSchedulingReceive => "calendarSchedulingReceive",
@@ -13684,6 +13687,7 @@ impl EnumImpl for Permission {
             7 => Some(Permission::EmailSend),
             8 => Some(Permission::EmailReceive),
             9 => Some(Permission::CalendarAlarmsSend),
+            732 => Some(Permission::RetrieveFullHistory),
             10 => Some(Permission::CalendarSchedulingSend),
             11 => Some(Permission::CalendarSchedulingReceive),
             691 => Some(Permission::CalendarBookingPublish),
@@ -14507,7 +14511,7 @@ impl EnumImpl for Permission {
         }
     }
 
-    const COUNT: usize = 732;
+    const COUNT: usize = 733;
 }
 
 impl Permission {
@@ -14526,6 +14530,7 @@ impl Permission {
         Permission::FetchAnyBlob,
         Permission::EmailSend,
         Permission::EmailReceive,
+        Permission::RetrieveFullHistory,
         Permission::CalendarAlarmsSend,
         Permission::CalendarSchedulingSend,
         Permission::CalendarSchedulingReceive,
@@ -23646,5 +23651,21 @@ impl<'de> serde::Deserialize<'de> for Weekday {
     {
         let s = Cow::<str>::deserialize(deserializer)?;
         Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &[]))
+    }
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use super::*;
+
+    #[test]
+    fn retrieve_full_history_round_trips() {
+        let permission = Permission::RetrieveFullHistory;
+        assert_eq!(permission.as_str(), "retrieveFullHistory");
+        assert_eq!(Permission::parse("retrieveFullHistory"), Some(permission));
+        assert_eq!(permission.to_id(), 732);
+        assert_eq!(Permission::from_id(732), Some(permission));
+        assert!(Permission::ALL.contains(&permission));
+        assert!(Permission::COUNT > permission.to_id() as usize);
     }
 }

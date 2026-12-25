@@ -37,7 +37,11 @@ use crate::{
     },
 };
 use ahash::AHashSet;
-use common::{MessageStoreCache, Server, auth::AccessToken, cache::exchange::CategoryTable};
+use common::{
+    MessageStoreCache, Server,
+    auth::AccessToken,
+    cache::{MessageHistoryFilter, exchange::CategoryTable},
+};
 use email::{
     cache::{MessageCacheFetch, mailbox::MailboxCacheAccess},
     mailbox::INBOX_ID,
@@ -875,7 +879,8 @@ impl Lookups<'_> {
                 .server
                 .get_cached_messages(self.ctx.account.account_id)
                 .await
-                .caused_by(trc::location!())?,
+                .caused_by(trc::location!())?
+                .history_for_access(&self.ctx.caller),
         };
         Ok(&**self.mailboxes.insert(cache))
     }

@@ -19,7 +19,7 @@ use crate::{
         object::ObjectVersion,
     },
 };
-use common::{Server, auth::AccessToken};
+use common::{Server, auth::AccessToken, cache::MessageHistoryFilter};
 use email::{
     cache::{MessageCacheFetch, email::MessageCacheAccess},
     mailbox::JUNK_ID,
@@ -185,7 +185,11 @@ impl FolderCopy<'_> {
 
     async fn copy_messages(&self, from: u32, to: u32) -> trc::Result<Result<(), FolderCopyError>> {
         let limits = &self.server.core.email.limits;
-        let mut cache = self.server.get_cached_messages(self.account_id).await?;
+        let mut cache = self
+            .server
+            .get_cached_messages(self.account_id)
+            .await?
+            .history_for_access(self.access_token);
         for _ in 0..MAX_EDIT_ATTEMPTS {
             if cache.in_mailbox(from).any(|message| {
                 if message.has_mailbox_id(to) {
@@ -216,7 +220,11 @@ impl FolderCopy<'_> {
             {
                 CommitOutcome::Committed(_) => return Ok(Ok(())),
                 CommitOutcome::Conflict => {
-                    cache = self.server.get_cached_messages(self.account_id).await?;
+                    cache = self
+                        .server
+                        .get_cached_messages(self.account_id)
+                        .await?
+                        .history_for_access(self.access_token);
                 }
             }
         }

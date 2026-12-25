@@ -184,6 +184,8 @@ impl From<MailboxId> for ObjectId {
 pub struct MailboxCounters {
     pub change_id: u64,
     pub by_mailbox: Vec<Counters>,
+    pub cutoff: Option<u64>,
+    pub oldest_received_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -452,7 +454,7 @@ impl AccountView {
 }
 
 impl MailboxCounters {
-    pub fn compute(cache: &MessageStoreCache) -> Self {
+    pub fn compute(cache: &MessageStoreCache, cutoff: Option<u64>) -> Self {
         let slots = cache
             .mailboxes
             .items
@@ -463,12 +465,36 @@ impl MailboxCounters {
         let mut counters = MailboxCounters {
             change_id: cache.emails.change_id,
             by_mailbox: vec![Counters::default(); slots],
+            cutoff,
+            oldest_received_at: None,
         };
         let bits = KeywordBits::new();
         for message in cache.emails.iter() {
+            if !common::auth::message_within_history_window(message.received_at(), cutoff) {
+                continue;
+            }
+            let received_at = message.received_at();
+            counters.oldest_received_at = Some(
+                counters
+                    .oldest_received_at
+                    .map_or(received_at, |oldest| oldest.min(received_at)),
+            );
             counters.adjust(message, bits, true);
         }
         counters
+    }
+
+    pub fn cutoff_requires_recompute(&self, cutoff: Option<u64>) -> bool {
+        match (self.cutoff, cutoff) {
+            (None, None) => false,
+            (None, Some(_)) | (Some(_), None) => true,
+            (Some(old_cutoff), Some(new_cutoff)) => {
+                new_cutoff < old_cutoff
+                    || self
+                        .oldest_received_at
+                        .is_some_and(|oldest| new_cutoff > oldest)
+            }
+        }
     }
 
     pub fn apply_deltas(&mut self, deltas: &[CounterDelta], change_id: u64) {
@@ -595,5 +621,87 @@ impl AccountCaches {
             .caused_by(trc::location!())?;
         self.0.push((account_id, cache.clone()));
         Ok(cache)
+    }
+}
+
+#[cfg(test)]
+mod full_history_counter_tests {
+    use super::*;
+    use common::{
+        MailboxCache, MailboxesCache, MessageCache, MessageStoreCache, MessageUid,
+        MessageUpdateLock, MessagesCache, RefreshState, Verification,
+    };
+    use store::write::now;
+    use tinyvec::TinyVec;
+    use types::{metadata::MetadataKinds, special_use::SpecialUse};
+
+    fn mailbox_cache(document_id: u32) -> MailboxCache {
+        MailboxCache {
+            document_id,
+            name: "INBOX".into(),
+            path: "INBOX".into(),
+            role: SpecialUse::Inbox,
+            parent_id: u32::MAX,
+            sort_order: u32::MAX,
+            subscribers: TinyVec::new(),
+            uid_validity: 1,
+            acls: TinyVec::new(),
+            metadata_kinds: MetadataKinds::default(),
+        }
+    }
+
+    fn cache_with(messages: Vec<MessageCache>) -> MessageStoreCache {
+        MessageStoreCache {
+            emails: Arc::new(MessagesCache::new(1, messages, Vec::new())),
+            mailboxes: Arc::new(MailboxesCache {
+                change_id: 0,
+                index: Default::default(),
+                items: vec![mailbox_cache(1)].into_boxed_slice(),
+                size: 0,
+            }),
+            update_lock: Arc::new(MessageUpdateLock::default()),
+            refresh: Arc::new(RefreshState::default()),
+            last_change_id: 1,
+            size: 0,
+            verification: Verification::default(),
+        }
+    }
+
+    fn message(document_id: u32, received_at: u64, uid: u32) -> MessageCache {
+        let mut mailboxes: TinyVec<[MessageUid; 2]> = TinyVec::new();
+        mailboxes.push(MessageUid { mailbox_id: 1, uid });
+        MessageCache::new(
+            document_id,
+            mailboxes,
+            0,
+            document_id,
+            1,
+            100,
+            received_at,
+            0,
+        )
+    }
+
+    #[test]
+    fn mailbox_counters_respect_history_window() {
+        let now = now();
+        let window = common::auth::FULL_HISTORY_WINDOW_SECS;
+        let cutoff = now - window;
+        let cache = cache_with(vec![
+            message(1, now - window - 86_400, 1),
+            message(2, cutoff, 2),
+            message(3, now - 86_400, 3),
+        ]);
+
+        let full = MailboxCounters::compute(&cache, None);
+        assert_eq!(full.get(1).total, 3);
+        assert_eq!(full.get(1).unseen, 3);
+
+        let windowed = MailboxCounters::compute(&cache, Some(cutoff));
+        assert_eq!(windowed.get(1).total, 2);
+        assert_eq!(windowed.get(1).unseen, 2);
+        assert!(!windowed.cutoff_requires_recompute(Some(cutoff)));
+        assert!(windowed.cutoff_requires_recompute(Some(cutoff + 3600)));
+        assert!(windowed.cutoff_requires_recompute(Some(cutoff - 1)));
     }
 }

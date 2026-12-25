@@ -1180,6 +1180,7 @@ impl EmailSet for Server {
             .preload_updates(self, request.update.as_ref(), |document_id| {
                 cache
                     .email_by_id(&document_id)
+                    .filter(|email| access_token.is_message_visible(email.received_at()))
                     .map(|email| cache.metadata_kinds(email))
             })
             .await?;
@@ -1211,6 +1212,7 @@ impl EmailSet for Server {
                 // Obtain message data
                 let Some(data) = cache.message_data(document_id).filter(|data| {
                     data.thread_id == id.prefix_id()
+                        && access_token.is_message_visible(data.received_at)
                         && can_read_mailbox_ids.as_ref().is_none_or(|ids| {
                             data.mailboxes
                                 .iter()
@@ -1691,12 +1693,16 @@ impl EmailSet for Server {
 
         // Process deletions
         if !will_destroy.is_empty() {
+            let cutoff = access_token.message_history_cutoff();
             let (can_read, can_destroy) = match (can_read_mailbox_ids, can_delete_mailbox_ids) {
                 (Some(can_read), Some(can_delete)) => (
-                    MessageAccess::Mailboxes(can_read),
-                    MessageAccess::Mailboxes(can_delete),
+                    MessageAccess::mailboxes(can_read).with_cutoff(cutoff),
+                    MessageAccess::mailboxes(can_delete).with_cutoff(cutoff),
                 ),
-                _ => (MessageAccess::All, MessageAccess::All),
+                _ => (
+                    MessageAccess::all().with_cutoff(cutoff),
+                    MessageAccess::all().with_cutoff(cutoff),
+                ),
             };
             let mut destroy_ids = RoaringBitmap::new();
             for destroy_id in will_destroy {

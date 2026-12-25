@@ -139,6 +139,40 @@ impl MessageStoreCache {
     }
 }
 
+pub trait MessageHistoryFilter {
+    /// Returns a message cache restricted to messages visible under `cutoff`
+    /// (`received_at >= cutoff`). `None` returns the original cache unchanged.
+    fn history_filtered(self, cutoff: Option<u64>) -> Arc<MessageStoreCache>;
+
+    /// Applies the history window of `access_token` to the cache.
+    fn history_for_access(self, access_token: &crate::auth::AccessToken) -> Arc<MessageStoreCache>;
+}
+
+impl MessageHistoryFilter for Arc<MessageStoreCache> {
+    fn history_filtered(self, cutoff: Option<u64>) -> Arc<MessageStoreCache> {
+        let Some(cutoff) = cutoff else {
+            return self;
+        };
+        if !self.emails.has_messages_before(cutoff) {
+            return self;
+        }
+        let emails = self.emails.filtered_by_received_at(cutoff);
+        Arc::new(MessageStoreCache {
+            emails: Arc::new(emails),
+            mailboxes: self.mailboxes.clone(),
+            update_lock: self.update_lock.clone(),
+            refresh: self.refresh.clone(),
+            last_change_id: self.last_change_id,
+            size: self.size,
+            verification: self.verification,
+        })
+    }
+
+    fn history_for_access(self, access_token: &crate::auth::AccessToken) -> Arc<MessageStoreCache> {
+        self.history_filtered(access_token.message_history_cutoff())
+    }
+}
+
 impl GroupwareResources {
     pub fn is_fresh(&self, revalidate: &RevalidateInterval) -> bool {
         self.verification.is_fresh(&self.update_lock, revalidate)

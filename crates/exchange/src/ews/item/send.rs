@@ -21,7 +21,7 @@ use crate::{
         AfterSend, DeliveryReport, ExchangeSubmit, Outgoing, Submission, SubmitError, SubmitOptions,
     },
 };
-use common::Server;
+use common::{Server, cache::MessageHistoryFilter};
 use email::cache::{MessageCacheFetch, email::MessageCacheAccess, mailbox::MailboxCacheAccess};
 use exchange_proto::{
     ews::{
@@ -119,7 +119,10 @@ pub(super) async fn send_one(
     saved: Option<u32>,
     sent: &mut RoaringBitmap,
 ) -> trc::Result<Result<(), Status<'static>>> {
-    let cache = server.get_cached_messages(ctx.account.account_id).await?;
+    let cache = server
+        .get_cached_messages(ctx.account.account_id)
+        .await?
+        .history_for_access(caller.access_token);
     let item = match ids.resolve(ctx, &cache, id) {
         Ok(item) => item,
         Err(err) => return Ok(Err(err.status())),

@@ -2341,6 +2341,7 @@ pub enum Permission {
     EmailSend = 7,
     EmailReceive = 8,
     CalendarAlarmsSend = 9,
+    RetrieveFullHistory = 732,
     CalendarSchedulingSend = 10,
     CalendarSchedulingReceive = 11,
     CalendarBookingPublish = 691,

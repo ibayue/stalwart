@@ -27,7 +27,6 @@ use email::{
     cache::{
         MessageCacheFetch,
         email::{MessageAccess, MessageCacheAccess, thread_keywords},
-        mailbox::MailboxCacheAccess,
     },
     message::{
         query::{QueryFilter, RowFilter},
@@ -116,11 +115,7 @@ impl EmailQuery for Server {
             .get_cached_messages(account_id)
             .await
             .caused_by(trc::location!())?;
-        let access = if access_token.is_shared(account_id) {
-            MessageAccess::Mailboxes(cache.shared_mailboxes(access_token, Acl::ReadItems))
-        } else {
-            MessageAccess::All
-        };
+        let access = MessageAccess::from_token(access_token, &cache, account_id, Acl::ReadItems);
         let metadata =
             object_metadata.query(request.filter.iter().filter_map(|filter| match filter {
                 Filter::Property(EmailQueryFilter::Metadata(filter)) => Some(filter),

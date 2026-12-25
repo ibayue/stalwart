@@ -782,9 +782,15 @@ impl RequestHandler for Server {
                         .details("MDN/send requires the urn:ietf:params:jmap:mail capability"));
                 }
 
-                self.mdn_send(*req, &session.instance, session.session_id, next_call)
-                    .await?
-                    .into()
+                self.mdn_send(
+                    *req,
+                    access_token,
+                    &session.instance,
+                    session.session_id,
+                    next_call,
+                )
+                .await?
+                .into()
             }
             RequestMethod::MdnParse(mut req) => {
                 resolve_account_id(&mut req.account_id, method_name.obj, access_token)?;
@@ -819,7 +825,7 @@ impl RequestHandler for Server {
                 resolve_account_id(&mut req.account_id, method_name.obj, access_token)?;
                 access_token.assert_is_member(req.account_id)?;
 
-                self.blob_lookup(*req).await?.into()
+                self.blob_lookup(*req, access_token).await?.into()
             }
             RequestMethod::UploadBlob(mut req) => {
                 resolve_account_id(&mut req.account_id, method_name.obj, access_token)?;

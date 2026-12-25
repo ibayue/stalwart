@@ -106,6 +106,7 @@ impl RopContext<'_, '_> {
             return Ok(None);
         }
         let server = self.request.server;
+        let cutoff = self.request.access_token.message_history_cutoff();
         let mut resolved = Vec::<(u16, RoaringBitmap)>::with_capacity(terms.len());
         for (position, &(index, text)) in terms.iter().enumerate() {
             if let Some(matches) = terms
@@ -123,7 +124,7 @@ impl RopContext<'_, '_> {
                     text.to_owned(),
                 ))],
                 messages,
-                MessageAccess::All,
+                MessageAccess::all().with_cutoff(cutoff),
                 server.core.email.default_language,
             ) {
                 Some(mut query) => server

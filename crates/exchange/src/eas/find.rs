@@ -17,7 +17,7 @@ use crate::cache::ExchangeCacheFetch;
 use crate::folders::shared::FolderOwner;
 use crate::mapi::nspi::book::BookError;
 use ::email::cache::{MessageCacheFetch, email::MessageCacheAccess};
-use common::Server;
+use common::{Server, cache::MessageHistoryFilter};
 use exchange_proto::eas::{
     commands::{
         ItemRange,
@@ -198,7 +198,10 @@ async fn find_mail(
         return Ok(find_status(ctx, FindStatus::FOLDER_SYNC_REQUIRED));
     };
     let ctx = ctx.as_ref();
-    let cache = server.get_cached_messages(ctx.account_id).await?;
+    let cache = server
+        .get_cached_messages(ctx.account_id)
+        .await?
+        .history_for_access(&ctx.access_token);
     let mut search = MailSearch::default();
     search.push_free_text(free_text, server.core.email.default_language);
     if class.is_some_and(|class| class != Class::Email) {

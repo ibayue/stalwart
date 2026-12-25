@@ -34,7 +34,10 @@ use crate::{
     },
     store::{FolderKind, FolderRef},
 };
-use common::{MessageStoreCache, Server, cache::exchange::ExchangeAccountCache};
+use common::{
+    MessageStoreCache, Server,
+    cache::{MessageHistoryFilter, exchange::ExchangeAccountCache},
+};
 use email::cache::{MessageCacheFetch, mailbox::MailboxCacheAccess};
 use exchange_proto::{
     common::guid::{decode_hex_into, push_hex_upper},
@@ -154,7 +157,10 @@ pub(crate) async fn execute_search(
         return Ok(ews_response(out));
     }
     let account_id = ctx.account.account_id;
-    let cache = server.get_cached_messages(account_id).await?;
+    let cache = server
+        .get_cached_messages(account_id)
+        .await?
+        .history_for_access(&ctx.caller);
     let ids = EmailIds::load(server, ctx).await?;
     let offset = request
         .result_row_offset

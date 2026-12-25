@@ -240,7 +240,11 @@ impl<T: SessionStream> SessionData<T> {
         });
 
         if needs_counters {
-            self.ensure_counters(mailbox.account_id, cache);
+            self.ensure_counters(
+                mailbox.account_id,
+                cache,
+                access_token.message_history_cutoff(),
+            );
         }
 
         let accounts = self.mailboxes.lock();

@@ -30,7 +30,7 @@ use crate::{
     folders::{ContainerClass, FolderNode, SpecialFolder, shared::shared_root},
     store::{FolderKind, FolderRef},
 };
-use common::Server;
+use common::{Server, cache::MessageHistoryFilter};
 use email::cache::{MessageCacheFetch, email::MessageCacheAccess};
 use exchange_proto::{
     ews::{
@@ -158,7 +158,10 @@ pub(crate) async fn sync_folder_items(
         | SyncSource::TaskList(_)
         | SyncSource::Empty => None,
     };
-    let cache = server.get_cached_messages(account_id).await?;
+    let cache = server
+        .get_cached_messages(account_id)
+        .await?
+        .history_for_access(&ctx.caller);
     let ids = EmailIds::load(server, ctx).await?;
     let window = match (source, &contacts, &tasks, &events) {
         (SyncSource::AddressBook(address_book), Some(contacts), ..) => {

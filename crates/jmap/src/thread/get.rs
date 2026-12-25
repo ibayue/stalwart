@@ -6,7 +6,7 @@
 
 use crate::changes::state::StateManager;
 use common::{Server, auth::AccessToken};
-use email::cache::{MessageCacheFetch, email::MessageAccess, mailbox::MailboxCacheAccess};
+use email::cache::{MessageCacheFetch, email::MessageAccess};
 use jmap_proto::{
     method::get::{GetRequest, GetResponse, all_ids},
     object::thread::{Thread, ThreadProperty, ThreadValue},
@@ -37,11 +37,7 @@ impl ThreadGet for Server {
             .get_cached_messages(account_id)
             .await
             .caused_by(trc::location!())?;
-        let access = if access_token.is_shared(account_id) {
-            MessageAccess::Mailboxes(cache.shared_mailboxes(access_token, Acl::ReadItems))
-        } else {
-            MessageAccess::All
-        };
+        let access = MessageAccess::from_token(access_token, &cache, account_id, Acl::ReadItems);
 
         let (ids, not_found_ids) = request.unwrap_ids(self.core.jmap.get_max_objects)?;
         let mut thread_map: AHashMap<u32, Vec<u32>>;

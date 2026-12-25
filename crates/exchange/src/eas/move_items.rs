@@ -16,7 +16,7 @@ use crate::{
     store::FolderRef,
 };
 use ::email::cache::{MessageCacheFetch, email::MessageCacheAccess};
-use common::{MessageStoreCache, Server};
+use common::{MessageStoreCache, Server, cache::MessageHistoryFilter};
 use exchange_proto::{
     common::token::TokenBuf,
     eas::{
@@ -196,8 +196,14 @@ async fn move_across(
     to: &EasContext<'_>,
     moves: &[&MoveItem<'_>],
 ) -> trc::Result<Vec<Outcome>> {
-    let source = server.get_cached_messages(from.account_id).await?;
-    let destination = server.get_cached_messages(to.account_id).await?;
+    let source = server
+        .get_cached_messages(from.account_id)
+        .await?
+        .history_for_access(&from.access_token);
+    let destination = server
+        .get_cached_messages(to.account_id)
+        .await?
+        .history_for_access(&to.access_token);
     let mut outcomes = Vec::with_capacity(moves.len());
     let mut crossings = Vec::with_capacity(moves.len());
     let mut copies = Vec::with_capacity(moves.len());
@@ -319,7 +325,10 @@ async fn place(
 ) -> trc::Result<RoaringBitmap> {
     let limits = &server.core.email.limits;
     for _ in 0..MAX_STATE_ATTEMPTS {
-        let cache = server.get_cached_messages(ctx.account_id).await?;
+        let cache = server
+            .get_cached_messages(ctx.account_id)
+            .await?
+            .history_for_access(&ctx.access_token);
         let mut edits = MailEdits::new(ctx.account_id);
         let mut placed = RoaringBitmap::new();
         for (document_id, mailbox_id) in items.clone() {
@@ -359,7 +368,10 @@ async fn move_within(
     ctx: &EasContext<'_>,
     moves: &[&MoveItem<'_>],
 ) -> trc::Result<Option<Vec<Outcome>>> {
-    let mut cache = server.get_cached_messages(ctx.account_id).await?;
+    let mut cache = server
+        .get_cached_messages(ctx.account_id)
+        .await?
+        .history_for_access(&ctx.access_token);
     let mut outcomes = Vec::with_capacity(moves.len());
     let mut attempt = Attempt::First;
     for _ in 0..MAX_STATE_ATTEMPTS {
@@ -395,7 +407,10 @@ async fn move_within(
             CommitOutcome::Committed(_) => return Ok(Some(outcomes)),
             CommitOutcome::Conflict => {
                 attempt = Attempt::Retry;
-                cache = server.get_cached_messages(ctx.account_id).await?;
+                cache = server
+                    .get_cached_messages(ctx.account_id)
+                    .await?
+                    .history_for_access(&ctx.access_token);
             }
         }
     }

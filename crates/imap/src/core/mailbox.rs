@@ -249,7 +249,8 @@ impl<T: SessionStream> SessionData<T> {
                 if let Some(account) = accounts
                     .iter_mut()
                     .find(|account| account.account_id == account_id)
-                    && let Some(previous) = account.refresh_counters(&cache)
+                    && let Some(previous) =
+                        account.refresh_counters(&cache, access_token.message_history_cutoff())
                 {
                     for entry in account.names.iter().filter(|entry| {
                         !changes
@@ -397,14 +398,14 @@ impl<T: SessionStream> SessionData<T> {
         true
     }
 
-    pub fn ensure_counters(&self, account_id: u32, cache: &MessageStoreCache) {
+    pub fn ensure_counters(&self, account_id: u32, cache: &MessageStoreCache, cutoff: Option<u64>) {
         if let Some(account) = self
             .mailboxes
             .lock()
             .iter_mut()
             .find(|account| account.account_id == account_id)
         {
-            account.ensure_counters(cache);
+            account.ensure_counters(cache, cutoff);
         }
     }
 
@@ -444,6 +445,7 @@ impl<T: SessionStream> SessionData<T> {
     }
 
     pub async fn seed_mailbox_counters(&self) -> trc::Result<()> {
+        let cutoff = self.access_token.message_history_cutoff();
         let account_ids = self
             .mailboxes
             .lock()
@@ -463,7 +465,7 @@ impl<T: SessionStream> SessionData<T> {
                 .iter_mut()
                 .find(|account| account.account_id == account_id)
             {
-                account.ensure_counters(&cache);
+                account.ensure_counters(&cache, cutoff);
                 account.previous_counters = None;
             }
         }
@@ -831,20 +833,27 @@ impl AccountView {
             }
     }
 
-    pub fn ensure_counters(&mut self, cache: &MessageStoreCache) {
-        if let Some(stale) = self
-            .counters
-            .take_if(|counters| counters.change_id != cache.emails.change_id)
-        {
-            self.previous_counters.get_or_insert(stale.by_mailbox);
-        }
-        if self.counters.is_none() {
-            self.counters = Some(MailboxCounters::compute(cache));
+    pub fn ensure_counters(&mut self, cache: &MessageStoreCache, cutoff: Option<u64>) {
+        let stale = self.counters.as_ref().is_none_or(|counters| {
+            counters.change_id != cache.emails.change_id
+                || counters.cutoff_requires_recompute(cutoff)
+        });
+        if stale {
+            if let Some(previous) = self.counters.take() {
+                self.previous_counters.get_or_insert(previous.by_mailbox);
+            }
+            self.counters = Some(MailboxCounters::compute(cache, cutoff));
+        } else if let Some(counters) = &mut self.counters {
+            counters.cutoff = cutoff;
         }
     }
 
-    pub fn refresh_counters(&mut self, cache: &MessageStoreCache) -> Option<Vec<Counters>> {
-        self.ensure_counters(cache);
+    pub fn refresh_counters(
+        &mut self,
+        cache: &MessageStoreCache,
+        cutoff: Option<u64>,
+    ) -> Option<Vec<Counters>> {
+        self.ensure_counters(cache, cutoff);
         self.previous_counters.take()
     }
 

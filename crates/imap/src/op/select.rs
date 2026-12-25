@@ -117,7 +117,11 @@ impl<T: SessionStream> Session<T> {
                         .id(arguments.tag)
                 });
             }
-            let view = MailboxView::build(&cache, mailbox.mailbox_id);
+            let view = MailboxView::build(
+                &cache,
+                mailbox.mailbox_id,
+                access_token.message_history_cutoff(),
+            );
             let uid_validity = data.uid_validity(&mailbox);
             let uid_next = data
                 .uid_next(&cache, &mailbox)

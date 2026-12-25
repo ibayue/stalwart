@@ -17,7 +17,7 @@ use crate::{
     mail::{CommitOutcome, FlagEdit, FlagOutcome, MailEdits},
     store::{account::ExchangeAccountStore, object::OwnerStamp},
 };
-use common::{Server, auth::AccessToken};
+use common::{Server, auth::AccessToken, cache::MessageHistoryFilter};
 use email::{
     cache::{MessageCacheFetch, email::MessageCacheAccess},
     message::metadata::MetadataRow,
@@ -93,7 +93,10 @@ async fn mark_once(
     edit: FlagEdit,
     verb: VerbState,
 ) -> trc::Result<CommitOutcome> {
-    let cache = server.get_cached_messages(account_id).await?;
+    let cache = server
+        .get_cached_messages(account_id)
+        .await?
+        .history_for_access(access_token);
     let Some(data) = cache.message_data(document_id) else {
         return Ok(CommitOutcome::Committed(None));
     };

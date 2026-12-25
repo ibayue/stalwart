@@ -23,7 +23,7 @@ use crate::ews::{
     task::Tasks,
 };
 use bytes::Bytes;
-use common::{MessageStoreCache, Server};
+use common::{MessageStoreCache, Server, cache::MessageHistoryFilter};
 use email::{
     cache::{MessageCacheFetch, email::MessageCacheAccess},
     message::metadata::{
@@ -271,7 +271,10 @@ pub(crate) async fn get_attachment(
     let mail = if groupware.iter().any(Option::is_none) {
         Some((
             EmailIds::load(server, ctx).await?,
-            server.get_cached_messages(account_id).await?,
+            server
+                .get_cached_messages(account_id)
+                .await?
+                .history_for_access(&ctx.caller),
         ))
     } else {
         None

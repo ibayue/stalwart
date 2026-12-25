@@ -22,7 +22,10 @@ use crate::{
     },
 };
 use ahash::AHashMap;
-use common::{Server, cache::email::MessageRef};
+use common::{
+    Server,
+    cache::{MessageHistoryFilter, email::MessageRef},
+};
 use email::cache::MessageCacheFetch;
 use exchange_proto::ews::{
     MessageResult, Operation, Status,
@@ -62,7 +65,10 @@ pub(crate) async fn get_conversation_items(
 ) -> trc::Result<HttpResponse> {
     let account_id = ctx.account.account_id;
     let ids = EmailIds::load(server, ctx).await?;
-    let cache = server.get_cached_messages(account_id).await?;
+    let cache = server
+        .get_cached_messages(account_id)
+        .await?
+        .history_for_access(&ctx.caller);
     let ignored = ignored_mailboxes(server, ctx, request).await?;
     let mut shape = MailShape::new(&request.shape, ShapeUse::Get);
     shape.load_receiver(server, account_id).await?;

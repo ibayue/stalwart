@@ -49,7 +49,10 @@ use ::email::cache::email::MessageCacheAccess;
 use ::email::cache::{MessageCacheFetch, mailbox::MailboxCacheAccess};
 use ::groupware::cache::GroupwareCache;
 use ahash::AHashSet;
-use common::{MessageStoreCache, Server, cache::exchange::ExchangeAccountCache};
+use common::{
+    MessageStoreCache, Server,
+    cache::{MessageHistoryFilter, exchange::ExchangeAccountCache},
+};
 use exchange_proto::{
     common::token::TokenBuf,
     eas::{
@@ -666,7 +669,10 @@ async fn sync_node(
             return Ok(Some(result));
         }
     };
-    let cache = server.get_cached_messages(ctx.account_id).await?;
+    let cache = server
+        .get_cached_messages(ctx.account_id)
+        .await?
+        .history_for_access(&ctx.access_token);
     if !cache.mailboxes.index.contains_key(&folder.id) {
         result.status = SyncStatus::FOLDER_HIERARCHY_CHANGED;
         return Ok(Some(result));

@@ -298,13 +298,32 @@ impl<T: SessionStream> SessionData<T> {
                     .await?;
                 }
 
-                selected_mailbox.view.lock().append_local(created);
+                let mut visible_rows = created;
+                let cutoff = access_token.message_history_cutoff();
+                if cutoff.is_some() {
+                    let mut visible = Vec::with_capacity(visible_rows.len());
+                    for row in visible_rows {
+                        if self
+                            .get_message_data(account_id, row.id)
+                            .await
+                            .imap_ctx(&arguments.tag, trc::location!())?
+                            .is_some_and(|data| access_token.is_message_visible(data.received_at))
+                        {
+                            visible.push(row);
+                        }
+                    }
+                    visible_rows = visible;
+                }
 
-                // RFC 9051 6.3.12 requires an untagged EXISTS when the mailbox
-                // being appended to is the one this connection has selected
-                self.flush_view(&selected_mailbox, use_vanished)
-                    .await
-                    .imap_ctx(&arguments.tag, trc::location!())?;
+                if !visible_rows.is_empty() {
+                    selected_mailbox.view.lock().append_local(visible_rows);
+
+                    // RFC 9051 6.3.12 requires an untagged EXISTS when the mailbox
+                    // being appended to is the one this connection has selected
+                    self.flush_view(&selected_mailbox, use_vanished)
+                        .await
+                        .imap_ctx(&arguments.tag, trc::location!())?;
+                }
             }
             let uid_validity = self.uid_validity(&mailbox);
 

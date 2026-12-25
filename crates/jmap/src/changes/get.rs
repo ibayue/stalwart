@@ -143,6 +143,33 @@ impl HiddenChanges {
     }
 }
 
+fn filter_visible_change(
+    change: Change,
+    allowed: &RoaringBitmap,
+    object: MethodObject,
+    is_container: bool,
+    keep_history_deletes: bool,
+) -> Option<Change> {
+    let id = if is_container {
+        change.container_id()
+    } else {
+        change.item_id()
+    }?;
+
+    if allowed.contains(id as u32) {
+        Some(change)
+    } else if keep_history_deletes
+        && matches!(change, Change::DeleteItem(_) | Change::DeleteContainer(_))
+    {
+        // A destroyed item is no longer present in the cache, so its visibility
+        // cannot be determined from `allowed_ids`. Keep the destruction so
+        // clients remove previously visible messages.
+        Some(change)
+    } else {
+        HiddenChanges::for_object(object).rewrite(change, id)
+    }
+}
+
 impl ChangesLookup for Server {
     async fn changes(
         &self,
@@ -404,6 +431,10 @@ impl ChangesLookup for Server {
             }
         }
 
+        let history_cutoff = access_token
+            .is_member(account_id)
+            .then(|| access_token.message_history_cutoff())
+            .flatten();
         let allowed_ids: Option<RoaringBitmap> = if object
             == MethodObject::CalendarEventNotification
         {
@@ -422,7 +453,30 @@ impl ChangesLookup for Server {
                     .visible_notifications(&cache),
             )
         } else if access_token.is_member(account_id) {
-            None
+            match (object, history_cutoff) {
+                (MethodObject::Email, Some(cutoff)) => {
+                    let cache = self.get_cached_messages(account_id).await?;
+                    Some(
+                        cache
+                            .emails
+                            .iter()
+                            .filter(|message| message.received_at() >= cutoff)
+                            .map(|message| message.document_id())
+                            .collect(),
+                    )
+                }
+                (MethodObject::Thread, Some(cutoff)) => {
+                    let cache = self.get_cached_messages(account_id).await?;
+                    let mut threads = RoaringBitmap::new();
+                    for message in cache.emails.iter() {
+                        if message.received_at() >= cutoff {
+                            threads.insert(message.thread_id());
+                        }
+                    }
+                    Some(threads)
+                }
+                _ => None,
+            }
         } else {
             Some(match object {
                 MethodObject::Email => self
@@ -494,22 +548,13 @@ impl ChangesLookup for Server {
             })
         };
 
-        let hidden_changes = HiddenChanges::for_object(object);
+        let keep_history_deletes = history_cutoff.is_some()
+            && matches!(object, MethodObject::Email | MethodObject::Thread);
         let visible = |change: Change| {
             let Some(allowed) = allowed_ids.as_ref() else {
                 return Some(change);
             };
-            let id = if is_container {
-                change.container_id()
-            } else {
-                change.item_id()
-            }?;
-
-            if allowed.contains(id as u32) {
-                Some(change)
-            } else {
-                hidden_changes.rewrite(change, id)
-            }
+            filter_visible_change(change, allowed, object, is_container, keep_history_deletes)
         };
         let partial = if object == MethodObject::Mailbox {
             PartialProperties::Counts
@@ -771,4 +816,52 @@ fn transmute_response<T: JmapObject>(
         destroyed: response.destroyed,
         updated_properties,
     })
+}
+
+#[cfg(test)]
+mod history_cutoff_tests {
+    use super::*;
+
+    fn filter(allowed: &[u32], object: MethodObject, change: Change, keep: bool) -> Option<Change> {
+        let allowed: RoaringBitmap = allowed.iter().copied().collect();
+        let is_container = matches!(object, MethodObject::Thread | MethodObject::Mailbox);
+        filter_visible_change(change, &allowed, object, is_container, keep)
+    }
+
+    #[test]
+    fn history_limited_changes_keep_destructions_and_drop_hidden_updates() {
+        let keep = true;
+
+        assert!(matches!(
+            filter(&[5], MethodObject::Email, Change::UpdateItem(5), keep),
+            Some(Change::UpdateItem(5))
+        ));
+        assert!(matches!(
+            filter(&[5], MethodObject::Email, Change::DeleteItem(5), keep),
+            Some(Change::DeleteItem(5))
+        ));
+        assert!(filter(&[5], MethodObject::Email, Change::UpdateItem(7), keep).is_none());
+        assert!(matches!(
+            filter(&[5], MethodObject::Email, Change::DeleteItem(7), keep),
+            Some(Change::DeleteItem(7))
+        ));
+        assert!(filter(&[5], MethodObject::Email, Change::InsertItem(7), keep).is_none());
+
+        assert!(matches!(
+            filter(&[9], MethodObject::Thread, Change::DeleteContainer(9), keep),
+            Some(Change::DeleteContainer(9))
+        ));
+        assert!(
+            filter(
+                &[9],
+                MethodObject::Thread,
+                Change::UpdateContainer(11),
+                keep
+            )
+            .is_none()
+        );
+
+        // Without a history cutoff, hidden emails are dropped including deletes.
+        assert!(filter(&[5], MethodObject::Email, Change::DeleteItem(7), false).is_none());
+    }
 }

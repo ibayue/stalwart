@@ -26,7 +26,7 @@ use crate::ews::{
     reply::{RESPONSE_CAPACITY, ews_response},
     task::Tasks,
 };
-use common::Server;
+use common::{Server, cache::MessageHistoryFilter};
 use email::cache::MessageCacheFetch;
 use exchange_proto::{
     convert::vcard::is_contact_group,
@@ -86,7 +86,10 @@ pub(crate) async fn get_item(
     let mail_side = if targets.iter().any(|target| matches!(target, Target::Mail)) {
         Some((
             EmailIds::load(server, ctx).await?,
-            server.get_cached_messages(account_id).await?,
+            server
+                .get_cached_messages(account_id)
+                .await?
+                .history_for_access(&ctx.caller),
         ))
     } else {
         None

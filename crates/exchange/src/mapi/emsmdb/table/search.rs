@@ -318,7 +318,9 @@ impl RopContext<'_, '_> {
             {
                 for item in messages.in_mailbox(container.id) {
                     let document_id = item.document_id();
-                    if (!prune.named || mailbox.exchange.has_object(Collection::Email, document_id))
+                    if request.access_token.is_message_visible(item.received_at())
+                        && (!prune.named
+                            || mailbox.exchange.has_object(Collection::Email, document_id))
                         && seen.insert(document_id)
                     {
                         candidates.push((container.id, item));
@@ -330,7 +332,7 @@ impl RopContext<'_, '_> {
                 && let Some(mut query) = QueryFilter::parse(
                     mem::take(&mut prune.texts),
                     messages,
-                    MessageAccess::All,
+                    MessageAccess::all().with_cutoff(request.access_token.message_history_cutoff()),
                     request.server.core.email.default_language,
                 )
             {

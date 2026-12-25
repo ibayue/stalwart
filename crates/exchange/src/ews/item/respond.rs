@@ -20,7 +20,7 @@ use crate::{
     store::ExchangeProperty,
 };
 use ahash::AHashSet;
-use common::{Server, auth::AccountInfo};
+use common::{Server, auth::AccountInfo, cache::MessageHistoryFilter};
 use email::{
     cache::{MessageCacheFetch, email::MessageCacheAccess},
     message::metadata::{AddressHeader, EnvelopeView, Mailbox, MetadataRow, Occurrence},
@@ -113,7 +113,10 @@ impl OriginalLink {
         if mail_allowed(ctx).is_err() {
             return Ok(false);
         }
-        let cache = server.get_cached_messages(self.account_id).await?;
+        let cache = server
+            .get_cached_messages(self.account_id)
+            .await?
+            .history_for_access(&ctx.caller);
         let Some(item) = cache.email_by_id(&self.document_id).and_then(|message| {
             message.mailboxes().first().map(|uid| MailItem {
                 mailbox_id: uid.mailbox_id,
@@ -175,7 +178,10 @@ impl<'v> Original<'v> {
             other = (admitted, ids);
             (&other.0, &other.1)
         };
-        let cache = server.get_cached_messages(account_id).await?;
+        let cache = server
+            .get_cached_messages(account_id)
+            .await?
+            .history_for_access(&source_ctx.caller);
         let document_id = match source_ids.resolve_item_id(source_ctx, &cache, reference) {
             Ok(item) => item.document_id,
             Err(err) => return Ok(Err(err)),

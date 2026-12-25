@@ -31,7 +31,7 @@ use ::email::{
     cache::{MessageCacheFetch, email::MessageCacheAccess, mailbox::MailboxCacheAccess},
     message::metadata::MetadataRow,
 };
-use common::{MessageStoreCache, Server};
+use common::{MessageStoreCache, Server, cache::MessageHistoryFilter};
 use exchange_proto::{
     convert::ical::{
         ForwardError, Organizer, RecurrenceId, event_text, forwarded_event, publish, request,
@@ -133,7 +133,10 @@ impl EasCompose for Server {
             return failed(CommonStatus::IRM_FEATURE_DISABLED.into(), &Refusal::Irm);
         }
 
-        let cache = self.get_cached_messages(ctx.account_id).await?;
+        let cache = self
+            .get_cached_messages(ctx.account_id)
+            .await?
+            .history_for_access(&ctx.access_token);
         let mode = match command {
             ComposeCommand::SendMail => None,
             ComposeCommand::SmartReply => Some(SmartMode::Reply),
@@ -144,9 +147,11 @@ impl EasCompose for Server {
             .and_then(|(_, source)| source_owner(ctx, source))
             .and_then(|owner| ctx.scoped(owner));
         let source_cache = match source_ctx.as_deref() {
-            Some(scoped) if scoped.account_id != ctx.account_id => {
-                Some(self.get_cached_messages(scoped.account_id).await?)
-            }
+            Some(scoped) if scoped.account_id != ctx.account_id => Some(
+                self.get_cached_messages(scoped.account_id)
+                    .await?
+                    .history_for_access(&scoped.access_token),
+            ),
             _ => None,
         };
         let source = requested.map(|(mode, source)| {

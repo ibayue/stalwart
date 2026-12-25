@@ -22,7 +22,7 @@ use crate::{
     mail::CopyOutcome,
     mail_copy::{AcrossCopied, AcrossCopy, copy_across},
 };
-use common::Server;
+use common::{Server, cache::MessageHistoryFilter};
 use email::cache::{MessageCacheFetch, email::MessageCacheAccess};
 use exchange_proto::{
     ews::types::ids::{BaseItemId, TargetFolderId},
@@ -153,7 +153,10 @@ pub(super) async fn transfer_mail(
     };
     let limits = &server.core.email.limits;
     let ids = EmailIds::load(server, ctx).await?;
-    let cache = server.get_cached_messages(ctx.account.account_id).await?;
+    let cache = server
+        .get_cached_messages(ctx.account.account_id)
+        .await?
+        .history_for_access(&ctx.caller);
     let mut claimed = RoaringBitmap::new();
     let mut checked = Vec::with_capacity(mail);
     for (slot, (id, outcome)) in item_ids.iter().zip(placed.iter_mut()).enumerate() {

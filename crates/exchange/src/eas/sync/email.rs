@@ -33,7 +33,9 @@ use crate::{
     },
 };
 use common::{
-    MessageStoreCache, Server, cache::exchange::ExchangeAccountCache, storage::blob::FetchedBlob,
+    MessageStoreCache, Server,
+    cache::{MessageHistoryFilter, exchange::ExchangeAccountCache},
+    storage::blob::FetchedBlob,
 };
 use email::{
     cache::{MessageCacheFetch, email::MessageCacheAccess, mailbox::MailboxCacheAccess},
@@ -229,7 +231,10 @@ pub async fn apply_mail_commands(
             let notes =
                 NoteWriter::apply(server, ctx, target, replayed, &cache, commands, view).await?;
             if notes.wrote {
-                cache = server.get_cached_messages(ctx.account_id).await?;
+                cache = server
+                    .get_cached_messages(ctx.account_id)
+                    .await?
+                    .history_for_access(&ctx.access_token);
             }
             notes
         }
@@ -644,7 +649,10 @@ pub async fn apply_mail_commands(
                         &sent,
                     )
                     .await;
-                let cache = server.get_cached_messages(ctx.account_id).await?;
+                let cache = server
+                    .get_cached_messages(ctx.account_id)
+                    .await?
+                    .history_for_access(&ctx.access_token);
                 replies.extend(notes.replies);
                 return Ok(ClientResult {
                     cache,
@@ -654,7 +662,10 @@ pub async fn apply_mail_commands(
                 });
             }
             CommitOutcome::Conflict => {
-                cache = server.get_cached_messages(ctx.account_id).await?;
+                cache = server
+                    .get_cached_messages(ctx.account_id)
+                    .await?
+                    .history_for_access(&ctx.access_token);
                 exchange = None;
             }
         }

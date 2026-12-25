@@ -3420,6 +3420,7 @@ dependencies = [
  "rand 0.10.5",
  "registry",
  "store",
+ "tinyvec",
  "tokio",
  "tokio-rustls",
  "trc",
